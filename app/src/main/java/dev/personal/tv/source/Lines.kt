@@ -18,7 +18,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -78,10 +81,55 @@ class LineSet(val titleId: String, val title: String = "") {
     internal val sure = HashSet<String>()
 }
 
-/** 不可中断的阻塞插件/网络调用共用的超时后台作用域：超时后取消作业，即使延迟抛异常也不会带崩主进程 */
+/**
+ * 片源搜索/抓取专用隔离线程池：绝不占用全局 Dispatchers.IO，
+ * 避免大量慢站点/阻塞插件把豆瓣、本地存盘、手机局域网投屏全部饿死。
+ */
+private val bgIoSeq = AtomicInteger(0)
 internal val bgIoScope = CoroutineScope(
-    SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.w("BgIO", "uncaught", e) },
+    SupervisorJob() +
+        Executors.newFixedThreadPool(16) { r ->
+            Thread(r, "src-io-${bgIoSeq.incrementAndGet()}").apply { isDaemon = true }
+        }.asCoroutineDispatcher() +
+        CoroutineExceptionHandler { _, e -> Log.w("BgIO", "uncaught", e) },
 )
+
+/**
+ * 慢站点短时熔断器：同一站点连续超时 2 次后冷却 3 分钟，避免死站反复占满插件线程拖慢整轮搜片。
+ * 切换片源或清空线路时一并清零。
+ */
+internal object SiteBreaker {
+    private const val FAIL_THRESHOLD = 2
+    private const val COOLDOWN_MS = 3 * 60_000L
+
+    private data class State(val timeouts: Int = 0, val openUntil: Long = 0L)
+    private val map = java.util.concurrent.ConcurrentHashMap<String, State>()
+
+    fun isCooling(siteKey: String, now: Long = System.currentTimeMillis()): Boolean {
+        val st = map[siteKey] ?: return false
+        return st.openUntil > now
+    }
+
+    fun recordTimeout(siteKey: String, now: Long = System.currentTimeMillis()): Boolean {
+        var opened = false
+        map.compute(siteKey) { _, prev ->
+            val count = (prev?.timeouts ?: 0) + 1
+            if (count >= FAIL_THRESHOLD) {
+                opened = true
+                State(timeouts = count, openUntil = now + COOLDOWN_MS)
+            } else {
+                State(timeouts = count, openUntil = 0L)
+            }
+        }
+        return opened
+    }
+
+    fun recordSuccess(siteKey: String) {
+        map.remove(siteKey)
+    }
+
+    fun clear() = map.clear()
+}
 
 /**
  * 多源合并：拿豆瓣片名去配置里所有能搜索的站点搜，名字 + 季数 + 年份对得上的，每个播放来源算一条线路。
@@ -107,6 +155,7 @@ object Lines {
         jobs.values.forEach { it.cancel() }
         jobs.clear()
         sets.clear()
+        SiteBreaker.clear()
     }
 
     /** 有没有联网。不看「已验证」：国内连不上谷歌的检测地址，验证永远不过 */
@@ -138,13 +187,26 @@ object Lines {
         return l
     }
 
-    /** 开始（或复用）一部片的线路搜索。搜完 30 分钟内不重搜 */
+    /** 开始（或复用）一部片的线路搜索。搜完 30 分钟内不重搜；开新片时自动取消其他非在播旧片的后台搜索，防并发叠加打爆插件进程 */
     fun find(ctx: Context, t: Title, force: Boolean = false): LineSet {
         sets[t.id]?.let { s ->
             val age = System.currentTimeMillis() - s.at
             // 没搜到的 5 分钟后可以再搜（可能是网络抖了），配置加载失败的马上重试
-            val keep = !s.done || (s.error == null && age < if (s.lines.isEmpty()) 5 * 60_000 else 30 * 60_000)
+            val keep = (!s.done && jobs[t.id]?.isActive == true) ||
+                (s.done && s.error == null && age < if (s.lines.isEmpty()) 5 * 60_000 else 30 * 60_000)
             if (!force && keep) return s
+        }
+        // 取消其他已经滑走的旧详情页搜索（保留当前正在播放那部片的搜索不打断）
+        val playingId = dev.personal.tv.ui.screens.PlaySession.current?.get()?.takeIf { !it.released }?.t?.id
+        for ((oldId, oldJob) in jobs.entries.toList()) {
+            if (oldId != t.id && oldId != playingId) {
+                if (jobs.remove(oldId, oldJob)) {
+                    oldJob.cancel()
+                    // 被中途取消且未搜完的线路集移出缓存，下次点回来重新搜
+                    val oldSet = sets[oldId]
+                    if (oldSet != null && !oldSet.done) sets.remove(oldId)
+                }
+            }
         }
         jobs.remove(t.id)?.cancel()
         val set = LineSet(t.id, t.name)
@@ -299,12 +361,18 @@ object Lines {
         set.total = sites.size + (if (origin != null) 1 else 0)
         val q = Match.query(t.name)
         Log.i(TAG, "${t.name} → 「$q」· ${sites.size} 个站点")
-        // 插件站同时 8 个（插件进程扛不住更多）；采集站只是 HTTP 请求，同时 16 个
-        val sem = Semaphore(8)
-        val cmsSem = Semaphore(16)
+        // 插件站受限于 :spider 进程的 15 个 Binder 线程，单次搜片限制 5 个并发（低配机 3 个），始终给播放解析留出余量
+        val low = dev.personal.tv.data.DeviceTier.lowEnd
+        val sem = Semaphore(if (low) 3 else 5)
+        val cmsSem = Semaphore(if (low) 6 else 10)
         suspend fun run(list: List<SiteCfg>, accept: (PlayLine, Boolean) -> Boolean) = coroutineScope {
             list.forEach { s ->
                 launch {
+                    if (SiteBreaker.isCooling(s.key)) {
+                        set.doneSites += s.key
+                        set.searched++
+                        return@launch
+                    }
                     (if (s.kind == SiteKind.JAR) sem else cmsSem).withPermit {
                         playing.first { it == 0 }
                         one(ctx, cfg, s, t, q, set, accept)
@@ -462,18 +530,22 @@ object Lines {
             if (hits.isEmpty() && alt != null) hits = api.search(alt).filter(::ok).take(2)
             hits.mapNotNull { v -> if (v.flags.isNotEmpty()) v else runCatching { api.detail(v.id) }.getOrNull() }
         }
-        // 插件站头一回要先加载 jar、初始化（荐片实测 5～7 秒），8 个插件挤在一个进程里再搜索、拿详情，25 秒也常常不够。
-        // 当前片源这批总共等 45 秒、线路边搜边加，不耽误开播，插件站就等到 40 秒
-        val limit = if (s.kind == SiteKind.JAR) 40_000L else 15_000L
+        val limit = if (s.kind == SiteKind.JAR) 22_000L else 12_000L
         val vods = try {
-            withTimeoutOrNull(limit) { job.await() } ?: run { Log.d(TAG, "${s.name}: ${limit / 1000} 秒没搜完"); null }
+            withTimeoutOrNull(limit) { job.await() } ?: run {
+                val cooled = SiteBreaker.recordTimeout(s.key)
+                Log.d(TAG, "${s.name}: ${limit / 1000} 秒没搜完" + if (cooled) "（已冷却 3 分钟）" else "")
+                null
+            }
         } catch (e: Throwable) {
             Log.d(TAG, "${s.name}: ${e.message}")
+            if (e.message?.contains("响应超时") == true) SiteBreaker.recordTimeout(s.key)
             if (generateSequence(e) { it.cause }.take(5).any { it is java.io.IOException }) set.netErrors++
             null
         } finally {
             job.cancel()
         } ?: return
+        SiteBreaker.recordSuccess(s.key)
         if (ctx.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) vods.forEach { v ->
             Log.d("LinesDump", "vod ${s.name}|${v.name}|年=${v.year}|${v.typeName}|${v.area}|导=${v.director.take(30)}|演=${v.actor.take(40)}|${v.remarks}|${v.flags.joinToString { it.name + ":" + it.episodes.size }}")
         }

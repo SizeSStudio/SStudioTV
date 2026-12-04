@@ -32,7 +32,7 @@ class CmsSite(private val cfg: SiteCfg) : SiteApi {
     private fun call(vararg q: Pair<String, String>): String {
         val b = cfg.api.toHttpUrl().newBuilder()
         q.forEach { (k, v) -> b.setQueryParameter(k, v) }
-        return Net.get(b.build().toString(), cfg.header, cfg.timeout.toLong().coerceIn(5, 30))
+        return Net.getSource(b.build().toString(), cfg.header, cfg.timeout.toLong().coerceIn(5, 25))
     }
 
     /** 分类从 ac=list 拿；它的列表没有海报，列表改用 ac=detail 第一页（最近更新的） */
@@ -62,7 +62,7 @@ class CmsXmlSite(private val cfg: SiteCfg) : SiteApi {
     private fun call(vararg q: Pair<String, String>): VodPage {
         val b = cfg.api.toHttpUrl().newBuilder()
         q.forEach { (k, v) -> b.setQueryParameter(k, v) }
-        return parse(Net.get(b.build().toString(), cfg.header, cfg.timeout.toLong().coerceIn(5, 30)))
+        return parse(Net.getSource(b.build().toString(), cfg.header, cfg.timeout.toLong().coerceIn(5, 25)))
     }
 
     override fun home(): VodPage {

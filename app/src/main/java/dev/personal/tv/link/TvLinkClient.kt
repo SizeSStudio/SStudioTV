@@ -20,20 +20,27 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.URLEncoder
 import java.security.SecureRandom
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 
 data class PairedTv(
@@ -72,27 +79,45 @@ object TvLinkClient {
     private val gson = Gson()
     private val rng = SecureRandom()
     private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
+    private val linkThreadSeq = AtomicInteger(0)
+    /** 局域网联动专用线程池与独立 OkHttp Dispatcher，彻底与片源搜索/Dispatchers.IO 物理隔离 */
+    internal val linkDispatcher = Executors.newFixedThreadPool(4) { r ->
+        Thread(r, "tvlink-${linkThreadSeq.incrementAndGet()}").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+
     private val scope = CoroutineScope(
-        SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> Log.w(TAG, "uncaught", e) },
+        SupervisorJob() + linkDispatcher + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> Log.w(TAG, "uncaught", e) },
     )
 
-    private val fastHttp = Net.client.newBuilder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
+    private val linkHttpDispatcher = Dispatcher().apply {
+        maxRequests = 16
+        maxRequestsPerHost = 8
+    }
+    private val linkPool = ConnectionPool(4, 30, TimeUnit.SECONDS)
+
+    internal val fastHttp: OkHttpClient = OkHttpClient.Builder()
+        .dispatcher(linkHttpDispatcher)
+        .connectionPool(linkPool)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
         .writeTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    private val longHttp = Net.client.newBuilder()
+    internal val longHttp: OkHttpClient = OkHttpClient.Builder()
+        .dispatcher(linkHttpDispatcher)
+        .connectionPool(linkPool)
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
+    private var appCtx: Context? = null
     private var sp: SharedPreferences? = null
     private var nsdManager: NsdManager? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
     private val resolveMutex = Mutex()
     private val syncMutex = Mutex()
+    private val rediscoverMutex = Mutex()
 
     val pairedTvs = mutableStateListOf<PairedTv>()
     val discoveredTvs = mutableStateListOf<DiscoveredTv>()
@@ -116,6 +141,7 @@ object TvLinkClient {
 
     fun init(ctx: Context) {
         if (sp != null) return
+        appCtx = ctx.applicationContext
         val prefs = ctx.applicationContext.getSharedPreferences("tv_link_client", Context.MODE_PRIVATE)
         sp = prefs
         val raw = prefs.getString("paired", null)
@@ -307,7 +333,7 @@ object TvLinkClient {
         }
     }
 
-    suspend fun fetchInfo(host: String, port: Int, nonce: String? = null): DeviceInfo = withContext(Dispatchers.IO) {
+    suspend fun fetchInfo(host: String, port: Int, nonce: String? = null): DeviceInfo = withContext(linkDispatcher) {
         val q = nonce?.let { "?nonce=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
         val req = Request.Builder().url("http://${LinkAuth.formatHostForUrl(host)}:$port/api/v1/info$q").get().build()
         fastHttp.newCall(req).execute().use { r ->
@@ -322,7 +348,7 @@ object TvLinkClient {
         val cleanCode = code.replace(" ", "").trim()
         require(cleanCode.isNotEmpty()) { "请输入电视上显示的 6 位配对码" }
         val payload = gson.toJson(PairRequest(code = cleanCode, clientName = clientName()))
-        val resp = withContext(Dispatchers.IO) {
+        val resp = withContext(linkDispatcher) {
             val req = Request.Builder()
                 .url("http://${LinkAuth.formatHostForUrl(host)}:$port/api/v1/pair")
                 .post(payload.toRequestBody(JSON_TYPE))
@@ -378,17 +404,46 @@ object TvLinkClient {
         }
     }
 
+    /**
+     * 投屏/遥控遇到连接失败时，做一次短时 mDNS 重探：若电视因 DHCP 换了 IP 或端口漂移（且通过 HMAC 挑战验证身份），
+     * 返回更新后的 PairedTv 供调用方无缝重试。
+     */
+    private suspend fun rediscoverTv(old: PairedTv): PairedTv? = rediscoverMutex.withLock {
+        val ctx = appCtx ?: return null
+        val alreadyUpdated = withContext(Dispatchers.Main) {
+            pairedTvs.firstOrNull { it.deviceId == old.deviceId }?.takeIf { it.host != old.host || it.port != old.port }
+        }
+        if (alreadyUpdated != null) return alreadyUpdated
+        val hadListener = synchronized(this) { discoveryListener != null }
+        if (!hadListener) startDiscovery(ctx)
+        try {
+            repeat(10) {
+                delay(250)
+                val updated = withContext(Dispatchers.Main) {
+                    pairedTvs.firstOrNull { it.deviceId == old.deviceId }
+                        ?.takeIf { it.host != old.host || it.port != old.port }
+                }
+                if (updated != null) return updated
+            }
+            return null
+        } finally {
+            if (!hadListener) stopDiscovery()
+        }
+    }
+
     suspend fun cast(title: Title, ep: Int = 1, epName: String? = null, posMs: Long = -1L, action: String = "play"): Result<String> {
         val tv = activeTv ?: return Result.failure(IllegalStateException("还没有配对电视"))
+        val reqBody = CastRequest(title = title, titleId = title.id, ep = ep.coerceAtLeast(1), epName = epName, posMs = posMs, action = action)
         return runCatching {
-            val res = authedPost<ApiResult>(
-                tv,
-                "/api/v1/cast",
-                CastRequest(title = title, titleId = title.id, ep = ep.coerceAtLeast(1), epName = epName, posMs = posMs, action = action),
-            )
+            val (usedTv, res) = try {
+                tv to authedPost<ApiResult>(tv, "/api/v1/cast", reqBody)
+            } catch (e: java.io.IOException) {
+                val refreshed = rediscoverTv(tv) ?: throw e
+                refreshed to authedPost<ApiResult>(refreshed, "/api/v1/cast", reqBody)
+            }
             if (!res.ok) error(res.error ?: "投屏失败")
             withContext(Dispatchers.Main) { online = true }
-            res.message ?: "已投到 ${tv.name}"
+            res.message ?: "已投到 ${usedTv.name}"
         }.onFailure {
             if (it !is IllegalStateException) withContext(Dispatchers.Main) { online = false }
         }
@@ -419,7 +474,13 @@ object TvLinkClient {
     suspend fun control(req: ControlRequest): Result<String> {
         val tv = activeTv ?: return Result.failure(IllegalStateException("还没有配对电视"))
         return runCatching {
-            val res = authedPost<ApiResult>(tv, "/api/v1/control", req, useLong = req.cmd == "search")
+            val useLong = req.cmd == "search"
+            val res = try {
+                authedPost<ApiResult>(tv, "/api/v1/control", req, useLong = useLong)
+            } catch (e: java.io.IOException) {
+                val refreshed = rediscoverTv(tv) ?: throw e
+                authedPost<ApiResult>(refreshed, "/api/v1/control", req, useLong = useLong)
+            }
             if (!res.ok) error(res.error ?: "操作失败")
             withContext(Dispatchers.Main) { online = true }
             res.message.orEmpty()
@@ -479,7 +540,7 @@ object TvLinkClient {
         return runCatching { authedPost<SourcesResponse>(tv, "/api/v1/sources/remove", RemoveSourceRequest(url)) }
     }
 
-    private suspend inline fun <reified T> authedGet(tv: PairedTv, path: String): T = withContext(Dispatchers.IO) {
+    private suspend inline fun <reified T> authedGet(tv: PairedTv, path: String): T = withContext(linkDispatcher) {
         val req = Request.Builder()
             .url(tv.baseUrl + path)
             .header("Authorization", "Bearer ${tv.token}")
@@ -494,7 +555,7 @@ object TvLinkClient {
     }
 
     private suspend inline fun <reified T> authedPost(tv: PairedTv, path: String, payload: Any, useLong: Boolean = false): T =
-        withContext(Dispatchers.IO) {
+        withContext(linkDispatcher) {
             val body = gson.toJson(payload).toRequestBody(JSON_TYPE)
             val req = Request.Builder()
                 .url(tv.baseUrl + path)

@@ -43,17 +43,32 @@ object SourceSearch {
         var total = sites.size
         onUpdate(emptyList(), 0, total)
         val app = ctx.applicationContext
-        val sem = Semaphore(8)
-        val cmsSem = Semaphore(16)
+        val low = dev.personal.tv.data.DeviceTier.lowEnd
+        val sem = Semaphore(if (low) 3 else 5)
+        val cmsSem = Semaphore(if (low) 6 else 10)
         suspend fun run(list: List<SiteCfg>) = withTimeoutOrNull(25_000) {
             coroutineScope {
                 list.forEach { s ->
                     launch {
+                        if (SiteBreaker.isCooling(s.key)) {
+                            searched++
+                            onUpdate(build(groups), searched, total)
+                            return@launch
+                        }
                         val vods = (if (s.kind == SiteKind.JAR) sem else cmsSem).withPermit {
-                            // 插件的阻塞调用取消不了：超时就不等了，线程自己跑完
+                            // 插件调用已由 SpiderService 硬超时释放 Binder 线程，此处继续限时防慢站点拖住整轮搜索
                             val job = bgIoScope.async { Sites.get(app, cfg, s).search(q) }
                             try {
-                                runCatching { withTimeoutOrNull(12_000) { job.await() } }.getOrNull().orEmpty()
+                                val got = runCatching { withTimeoutOrNull(12_000) { job.await() } }
+                                val res = got.getOrNull()
+                                if (got.isSuccess && res == null) {
+                                    SiteBreaker.recordTimeout(s.key)
+                                } else if (got.isFailure && got.exceptionOrNull()?.message?.contains("响应超时") == true) {
+                                    SiteBreaker.recordTimeout(s.key)
+                                } else if (got.isSuccess) {
+                                    SiteBreaker.recordSuccess(s.key)
+                                }
+                                res.orEmpty()
                             } finally {
                                 job.cancel()
                             }

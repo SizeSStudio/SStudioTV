@@ -91,14 +91,25 @@ object TvLinkServer {
         appCtx = c
         val cfg = loadOrCreateAuth(c)
         val ip = Remote.lanIp()
-        if (server != null) {
+        val existing = server
+        if (existing != null && existing.wasStarted() && existing.isAlive) {
             lastStartError = null
             if (ip != null && ip != boundHost) {
                 boundHost = ip
                 updateUiState(true, ip, boundPort, cfg, null)
+                // IP 变更后重新注册 mDNS，让手机及时收到新地址
+                registerMdns(c, cfg, boundPort)
+            } else if (!mdnsRegistered && boundPort > 0) {
+                registerMdns(c, cfg, boundPort)
             }
-            if (!mdnsRegistered && boundPort > 0) registerMdns(c, cfg, boundPort)
             return true
+        }
+        if (existing != null) {
+            Log.w(TAG, "HttpServer listener not alive, restarting")
+            unregisterMdns()
+            runCatching { existing.stop() }
+            server = null
+            isRunningFlag = false
         }
         lastStartError = null
         scope.launch { startError = null }
@@ -152,18 +163,25 @@ object TvLinkServer {
         }
     }
 
-    /** 刷新 IP（比如刚连上 Wi-Fi 时），顺带补注册之前失败的 mDNS */
+    /** 刷新 IP（比如刚连上 Wi-Fi 时），若监听线程已假死则自动重启服务，并补注册 mDNS */
     @Synchronized
     fun refreshAddress() {
         val c = appCtx ?: return
+        val existing = server
+        if (existing == null || !existing.wasStarted() || !existing.isAlive) {
+            start(c)
+            return
+        }
         val cfg = auth ?: return
         val ip = Remote.lanIp()
         if (isRunningFlag && boundPort > 0) {
             if (ip != null && ip != boundHost) {
                 boundHost = ip
                 updateUiState(true, ip, boundPort, cfg, null)
+                registerMdns(c, cfg, boundPort)
+            } else if (!mdnsRegistered) {
+                registerMdns(c, cfg, boundPort)
             }
-            if (!mdnsRegistered) registerMdns(c, cfg, boundPort)
         }
     }
 
