@@ -59,6 +59,14 @@ public enum LinkSync {
     }
 
     /// Deterministic bidirectional merge matching Android `LinkSync.merge`.
+    /// Deterministic total-order tie-break matching Android `LinkSync.progressNewer` and Lean 4 `mergeProgress_comm`.
+    private static func progressNewer(_ r: Progress, than l: Progress) -> Bool {
+        if r.lastWatched != l.lastWatched { return r.lastWatched > l.lastWatched }
+        if r.ep != l.ep { return r.ep > l.ep }
+        if r.finishedEp != l.finishedEp { return r.finishedEp && !l.finishedEp }
+        return r.positionSec > l.positionSec
+    }
+
     public static func merge(local: StoreSnapshot, remote: SyncPayload) -> MergeResult {
         // 0. Merge Title metadata (never downgrade full == true to full == false)
         var mergedTitles = local.titles
@@ -95,7 +103,7 @@ public enum LinkSync {
             let tid = rp.titleId.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !tid.isEmpty else { continue }
             if let lp = mergedProgress[rp.titleId] {
-                if rp.lastWatched > lp.lastWatched {
+                if progressNewer(rp, than: lp) {
                     let titleName = mergedTitles[rp.titleId]?.name ?? ""
                     let sameEp = EpisodeMatcher.sameEpisode(prev: lp, startEp: rp.ep, startName: rp.epName, title: titleName)
                     var updated = rp

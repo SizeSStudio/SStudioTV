@@ -290,6 +290,14 @@ object LinkSync {
     fun sanitizeForWire(p: Progress): Progress =
         p.copy(line = null, pinned = false, resume = null)
 
+    /** 确定性全序比较：时间戳更新者胜；同毫秒冲突按 ep → finishedEp → positionSec 决定，保证双端合并交换律 */
+    internal fun progressNewer(r: Progress, l: Progress): Boolean = when {
+        r.lastWatched != l.lastWatched -> r.lastWatched > l.lastWatched
+        r.ep != l.ep -> r.ep > l.ep
+        r.finishedEp != l.finishedEp -> r.finishedEp && !l.finishedEp
+        else -> r.positionSec > l.positionSec
+    }
+
     fun merge(local: StoreSnapshot, remote: SyncPayload): MergeResult {
         val mergedTitles = HashMap(local.titles)
         val toUpsert = ArrayList<Title>()
@@ -326,7 +334,7 @@ object LinkSync {
             if (lp == null) {
                 mergedProgress[rp.titleId] = sanitizeForWire(rp)
                 progressUpdated++
-            } else if (rp.lastWatched > lp.lastWatched) {
+            } else if (progressNewer(rp, lp)) {
                 val titleName = mergedTitles[rp.titleId]?.name.orEmpty()
                 val sameEp = ColdResume.sameEpisode(lp, rp.ep, rp.epName, titleName)
                 mergedProgress[rp.titleId] = rp.copy(

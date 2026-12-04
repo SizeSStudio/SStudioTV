@@ -303,4 +303,16 @@ class TvLinkTest {
         assertTrue(merged.hidden.isEmpty())
         assertEquals(1, merged.wishAddedOrChanged)
     }
+
+    @Test fun progressMergeIsCommutativeOnEqualTimestamp() {
+        val pA = Progress("t1", ep = 3, positionSec = 120, durationSec = 2400, lastWatched = 9000L)
+        val pB = Progress("t1", ep = 3, positionSec = 480, durationSec = 2400, lastWatched = 9000L)
+        val snapA = LinkSync.StoreSnapshot(mapOf("t1" to pA), emptyList(), emptyMap(), emptyList(), emptyMap(), emptyMap())
+        val snapB = LinkSync.StoreSnapshot(mapOf("t1" to pB), emptyList(), emptyMap(), emptyList(), emptyMap(), emptyMap())
+        val ab = LinkSync.merge(snapA, SyncPayload(progress = listOf(pB))).progress["t1"]!!
+        val ba = LinkSync.merge(snapB, SyncPayload(progress = listOf(pA))).progress["t1"]!!
+        assertEquals(480, ab.positionSec)
+        assertEquals(ab.positionSec, ba.positionSec)
+        assertEquals(ab.ep, ba.ep)
+    }
 }

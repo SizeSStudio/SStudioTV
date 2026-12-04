@@ -28,6 +28,7 @@ class SpiderService : Service() {
         Thread(r, "spider-work-${workerSeq.incrementAndGet()}").apply { isDaemon = true }
     }
     private val stuckWorkers = AtomicInteger(0)
+    private val restarting = java.util.concurrent.atomic.AtomicBoolean(false)
 
     override fun onCreate() {
         super.onCreate()
@@ -93,7 +94,7 @@ class SpiderService : Service() {
                     if (finished.get() && timedOut.compareAndSet(true, false)) stuckWorkers.decrementAndGet() else cur
                 } else stuckWorkers.get()
                 Log.w(TAG, "$method $api 超时 (${limitMs}ms)，当前仍在卡死的插件线程=$stuck")
-                if (stuck >= MAX_STUCK_WORKERS) {
+                if (stuck >= MAX_STUCK_WORKERS && restarting.compareAndSet(false, true)) {
                     Log.e(TAG, "僵尸插件线程过多 ($stuck)，主动重启 :spider 进程自愈")
                     Thread {
                         runCatching { LocalServer.releasePrimary() }
