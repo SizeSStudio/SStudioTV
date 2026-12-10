@@ -16,6 +16,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.SeekParameters
 import dev.personal.tv.data.DeviceTier
 import dev.personal.tv.source.Net
 import java.io.File
@@ -85,20 +86,43 @@ object MediaCache {
         .build()
 
     /**
-     * 按设备档位调优的缓冲控制：
-     * - 起播 1.5s、卡顿恢复 2.5s（较默认 2.5s/5s 显著减少首帧和卡顿等待）；
-     * - 明确限制缓冲内存上限（低配 24MB / 常规 48MB），避免 4K 高码率流把老电视盒子的内存打爆 OOM。
+     * 跳转吸附参数（前 3s / 后 1.5s 容差）：
+     * 默认 EXACT 遇到 4K H.265 大 GOP（5–10s 一个关键帧）时必须先盲解几百帧再扔掉，导致后退/快进卡顿 2–4 秒；
+     * 就近吸附到关键帧可瞬间出画，且后退 10s 不会吸回原位。
      */
-    fun loadControl(lowEnd: Boolean = DeviceTier.lowEnd): LoadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(
-            if (lowEnd) 15_000 else 25_000,
-            if (lowEnd) 35_000 else 60_000,
-            1_500,
-            2_500,
-        )
-        .setTargetBufferBytes(if (lowEnd) 24 * 1024 * 1024 else 48 * 1024 * 1024)
-        .setPrioritizeTimeOverSizeThresholds(false)
-        .build()
+    val seekParameters: SeekParameters = SeekParameters(3_000_000L, 1_500_000L)
+
+    /** 供单测与运行时共用的缓冲配置参数（常规 25s 回看内存 / 低配 15s 回看内存，对齐关键帧） */
+    internal data class BufferSpec(
+        val minMs: Int,
+        val maxMs: Int,
+        val startMs: Int,
+        val rebufferMs: Int,
+        val backMs: Int,
+        val targetBytes: Int,
+    )
+
+    internal fun bufferSpec(lowEnd: Boolean = DeviceTier.lowEnd): BufferSpec = if (lowEnd) {
+        BufferSpec(minMs = 12_000, maxMs = 28_000, startMs = 1_200, rebufferMs = 2_000, backMs = 15_000, targetBytes = 40 * 1024 * 1024)
+    } else {
+        BufferSpec(minMs = 20_000, maxMs = 45_000, startMs = 1_200, rebufferMs = 2_000, backMs = 25_000, targetBytes = 96 * 1024 * 1024)
+    }
+
+    /**
+     * 按设备档位调优的缓冲控制：
+     * - 显式开启回看内存缓冲（常规 25s / 低配 15s，按关键帧保留），按左键后退 10s 直接命中内存，
+     *   不再重建夸克/代理连接或重新拉网络；
+     * - 起播 1.2s、卡顿恢复 2.0s；限制总缓冲内存（常规 96MB / 低配 40MB），兼顾 4K 原画回看与老盒子防 OOM。
+     */
+    fun loadControl(lowEnd: Boolean = DeviceTier.lowEnd): LoadControl {
+        val s = bufferSpec(lowEnd)
+        return DefaultLoadControl.Builder()
+            .setBufferDurationsMs(s.minMs, s.maxMs, s.startMs, s.rebufferMs)
+            .setBackBuffer(s.backMs, true)
+            .setTargetBufferBytes(s.targetBytes)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
+    }
 
     fun upstream(headers: Map<String, String>, meter: TransferListener? = null): OkHttpDataSource.Factory {
         val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value

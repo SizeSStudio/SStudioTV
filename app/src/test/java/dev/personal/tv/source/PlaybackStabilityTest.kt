@@ -108,4 +108,17 @@ class PlaybackStabilityTest {
         assertNull(PlaySession.formatOf(PlayInfo("http://127.0.0.1:9978/proxy?do=quark&id=123", emptyMap(), false, false)))
         assertEquals("hls", PlaySession.formatOf(PlayInfo("http://127.0.0.1:9978/proxy?do=quark&type=m3u8", emptyMap(), false, false)))
     }
+
+    @Test fun mediaCacheBackBufferAndSeekParametersSupportInstantRewind() {
+        val normal = dev.personal.tv.media.MediaCache.bufferSpec(lowEnd = false)
+        val low = dev.personal.tv.media.MediaCache.bufferSpec(lowEnd = true)
+        // 至少保留 >= 15s 回看内存以覆盖单击左键 -10s 后退
+        assertTrue(normal.backMs >= 20_000)
+        assertTrue(low.backMs >= 15_000)
+        assertTrue(normal.targetBytes > low.targetBytes)
+        // 关键帧吸附容差非零且小于单步 10s，避免 4K H.265 盲解卡顿或吸回原位
+        val sp = dev.personal.tv.media.MediaCache.seekParameters
+        assertTrue(sp.toleranceBeforeUs in 1_000_000L..5_000_000L)
+        assertTrue(sp.toleranceAfterUs in 500_000L..3_000_000L)
+    }
 }

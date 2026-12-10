@@ -91,6 +91,7 @@ class PlaySession(
     }
     val player: ExoPlayer = ExoPlayer.Builder(ctx, AudioFx.renderers(ctx, selector))
         .setLoadControl(MediaCache.loadControl())
+        .setSeekParameters(MediaCache.seekParameters)
         .setAudioAttributes(MediaCache.audioAttributes, true)
         .setHandleAudioBecomingNoisy(true)
         .build()
