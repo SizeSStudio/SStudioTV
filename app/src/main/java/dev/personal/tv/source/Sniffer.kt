@@ -24,17 +24,18 @@ import kotlin.coroutines.resume
  */
 object Sniffer {
     private const val TAG = "Sniffer"
-    private val main = Handler(Looper.getMainLooper())
+    private val main by lazy { Handler(Looper.getMainLooper()) }
 
     /** 视频地址特征。(?!http) 防止把「解析页?url=http://…m3u8」这种网页本身当成视频 */
     private val media = Regex(
-        "http((?!http).){12,}?\\.(m3u8|mp4|mkv|flv|mp3|m4a|aac|mpd)\\?.*|http((?!http).){12,}\\.(m3u8|mp4|mkv|flv|mp3|m4a|aac|mpd)|http((?!http).)*?video/tos.*|http((?!http).)*?obj/tos.*",
+        "https?://((?!http).){4,}?\\.(m3u8|mp4|mkv|flv|webm|mp3|m4a|aac|mpd)([?#].*|$)|https?://((?!http).)*?video/tos.*|https?://((?!http).)*?obj/tos.*",
         RegexOption.IGNORE_CASE,
     )
-    /** 整个地址里出现脚本/图片扩展名就不算；tos-cn-i 是字节的图片 CDN */
-    private val notMedia = Regex("\\.(js|css|png|jpe?g|gif|webp|ico|woff2?|ttf|svg|html?)(\\?|&|$)|tos-cn-i-", RegexOption.IGNORE_CASE)
+    /** 整个地址里出现脚本/图片/网页扩展名就不算；tos-cn-i 是字节的图片 CDN */
+    private val notMedia = Regex("\\.(js|css|png|jpe?g|gif|webp|ico|woff2?|ttf|svg|html?|php|asp|jsp)(\\?|&|#|$)|tos-cn-i-", RegexOption.IGNORE_CASE)
 
-    fun isMedia(url: String) = media.matches(url) && !notMedia.containsMatchIn(url)
+    fun isMedia(url: String) = media.matches(url.trim()) && !notMedia.containsMatchIn(url)
+    fun isNotMedia(url: String) = notMedia.containsMatchIn(url)
 
     private const val UA = "Mozilla/5.0 (Linux; Android 12; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
 
@@ -48,7 +49,7 @@ object Sniffer {
         pageUrl: String,
         headers: Map<String, String>,
         ads: List<String>,
-        timeoutMs: Long = 20_000,
+        timeoutMs: Long = 14_000,
         isVideo: ((String) -> Boolean)? = null,
     ): PlayInfo? = withTimeoutOrNull(timeoutMs) {
         suspendCancellableCoroutine { cont ->
@@ -56,7 +57,7 @@ object Sniffer {
             var wv: WebView? = null
             fun finish(r: PlayInfo?) {
                 if (!done.compareAndSet(false, true)) return
-                main.post { wv?.run { stopLoading(); destroy() }; wv = null }
+                main.post { wv?.run { stopLoading(); loadUrl("about:blank"); destroy() }; wv = null }
                 if (cont.isActive) cont.resume(r)
             }
             cont.invokeOnCancellation { finish(null) }

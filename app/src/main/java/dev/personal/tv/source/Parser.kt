@@ -72,7 +72,7 @@ object Parser {
         if (list.isEmpty()) return null
         log("JSON 解析 · ${list.size} 个接口并发")
         val ch = Channel<Result?>(list.size)
-        return withTimeoutOrNull(15_000) {
+        return withTimeoutOrNull(12_000) {
             coroutineScope {
                 val jobs = list.map { pc ->
                     launch(Dispatchers.IO) {
@@ -87,32 +87,41 @@ object Parser {
         }
     }
 
-    private fun callJson(pc: ParseCfg, url: String): Result? {
-        val text = Net.get(pc.url + url, pc.header, timeoutSec = 12)
-        val o = JsonParser.parseString(text).asJsonObject
+    internal fun parseJsonResponse(pcName: String, text: String, originalUrl: String): Result? {
+        val o = runCatching { JsonParser.parseString(text).asJsonObject }.getOrNull() ?: return null
         val data = o.get("data")?.obj() ?: o
-        val u = data.str("url") ?: o.str("url") ?: return null
-        if (!u.startsWith("http") || u == url) return null
+        val raw = data.str("url") ?: o.str("url") ?: return null
+        val u = VodJson.normalizeUrl(raw)
+        if (!u.startsWith("http") || u == originalUrl || Sniffer.isNotMedia(u)) return null
         val h = LinkedHashMap<String, String>()
-        h.putAll(data.map("header").ifEmpty { data.map("headers") })
-        (data.str("user-agent") ?: data.str("User-Agent"))?.let { h["User-Agent"] = it }
-        (data.str("referer") ?: data.str("Referer"))?.let { h["Referer"] = it }
-        Log.i(TAG, "json ${pc.name} → $u")
-        return Result(PlayInfo(u, h, parse = false, jx = false), "解析接口 ${pc.name}")
+        (data.map("header").ifEmpty { data.map("headers") }.ifEmpty { o.map("header") }.ifEmpty { o.map("headers") })
+            .forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) h[k.trim()] = v.trim() }
+        (data.str("user-agent") ?: data.str("User-Agent") ?: o.str("user-agent") ?: o.str("User-Agent"))
+            ?.trim()?.takeIf { it.isNotEmpty() }?.let { h["User-Agent"] = it }
+        (data.str("referer") ?: data.str("Referer") ?: o.str("referer") ?: o.str("Referer"))
+            ?.trim()?.takeIf { it.isNotEmpty() }?.let { h["Referer"] = it }
+        return Result(PlayInfo(u, h, parse = false, jx = false), "解析接口 $pcName")
     }
 
-    /** 网页解析接口：加载 接口+地址 再嗅探。同时最多开 3 个 WebView，谁先嗅到谁赢 */
+    private fun callJson(pc: ParseCfg, url: String): Result? {
+        val text = Net.getSource(pc.url + url, pc.header, timeoutSec = 10)
+        return parseJsonResponse(pc.name, text, url)?.also {
+            Log.i(TAG, "json ${pc.name} → ${it.info.url}")
+        }
+    }
+
+    /** 网页解析接口：加载 接口+地址 再嗅探。低配盒子限制单 WebView 避免显存/内存飙升 */
     private suspend fun webParse(ctx: Context, list: List<ParseCfg>, url: String, ads: List<String>, log: (String) -> Unit): Result? {
         if (list.isEmpty()) return null
         log("网页解析 · ${list.size} 个接口")
-        val gate = Semaphore(3)
+        val gate = Semaphore(if (dev.personal.tv.data.DeviceTier.lowEnd) 1 else 2)
         val ch = Channel<Result?>(list.size)
-        return withTimeoutOrNull(40_000) {
+        return withTimeoutOrNull(24_000) {
             coroutineScope {
                 val jobs = list.map { pc ->
                     launch {
                         gate.withPermit {
-                            val r = Sniffer.sniff(ctx, pc.url + url, pc.header, ads, timeoutMs = 12_000)
+                            val r = Sniffer.sniff(ctx, pc.url + url, pc.header, ads, timeoutMs = 10_000)
                             if (r == null) Log.i(TAG, "web ${pc.name} ✗")
                             ch.send(r?.let { Result(it, "网页解析 ${pc.name}") })
                         }

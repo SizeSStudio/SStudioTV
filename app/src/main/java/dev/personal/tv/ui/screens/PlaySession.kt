@@ -148,6 +148,11 @@ class PlaySession(
     }
     /** 这次是用户在线路面板里点的那一条：播不了就停，不自动换 */
     private var manual = false
+    /** 手动换线失败前的原状态快照：避免选到坏线路后把原有已播线路和集数信息冲坏 */
+    private data class SwitchSnapshot(val line: PlayLine?, val ep: Int, val epName: String?, val pinned: Boolean)
+    private var switchPrev: SwitchSnapshot? = null
+    /** 最近一次手动换线失败的线路（按「重试」时优先重测它） */
+    private var lastManualTarget: PlayLine? = null
     private fun enter(p: Phase) { phase = p; phaseAt = System.currentTimeMillis() }
 
     /** 播放器状态（Player.STATE_*） */
@@ -345,6 +350,8 @@ class PlaySession(
     fun playEpisode(n: Int, name: String?) {
         if (fail == null && (if (name != null) name == epName && n == ep else n == epNumber)) return
         save()
+        switchPrev = null
+        lastManualTarget = null
         tried.clear()
         cold = null; sel = null
         epName = name
@@ -450,11 +457,24 @@ class PlaySession(
 
     fun switchLine(l: PlayLine) {
         if (l.key == line?.key && fail == null) return
+        // 仅在当前没有未恢复的快照时记录原状态，连续尝试多条坏源仍保留最初可用的线路/集数
+        if (switchPrev == null) {
+            switchPrev = SwitchSnapshot(line, ep, epName, pinned)
+        }
+        lastManualTarget = l
         tried.clear()
         cold = null; sel = null
         set.failed.remove(l.key)
         pinned = true
         start(ep, here(), l.key, only = l)
+    }
+
+    private fun restoreSwitchSnapshot() {
+        val snap = switchPrev ?: return
+        line = snap.line
+        ep = snap.ep
+        epName = snap.epName
+        pinned = snap.pinned
     }
 
     /** 现在看到哪儿：出画面了就是播放器的位置，还在找线路、解析（播放器里是空的）就是这次打算从哪儿放 */
@@ -514,7 +534,15 @@ class PlaySession(
     /** 播放不了的时候按 OK：从头再找一遍（断网恢复后、或者线路刚好在抽风） */
     fun retry() {
         if (fail == null) return
+        val manualTarget = lastManualTarget.takeIf { manual }
+        if (manualTarget != null) {
+            set.failed.remove(manualTarget.key)
+            tried.clear()
+            start(ep, here(), manualTarget.key, only = manualTarget)
+            return
+        }
         if (!discovered || set.done && set.lines.isEmpty()) discover(force = discovered)
+        set.failed.clear()
         tried.clear()
         start(ep, here(), line?.key)
     }
@@ -695,7 +723,8 @@ class PlaySession(
                 // 手动选的线路里没有这一集（别的线路按名字认出来的综艺分期）
                 player.stop()
                 status = null
-                fail = "${cand.siteName} · ${cand.flag} 里没有「${epText()}」"
+                if (only != null) restoreSwitchSnapshot()
+                fail = "${cleanSite(cand.siteName)} · ${cand.flag} 里没有「${epText()}」"
                 Log.i(TAG, "✗ ${cand.key} 里没有「$epName」")
                 return
             }
@@ -705,22 +734,28 @@ class PlaySession(
             // 但别把「10.22 第1期」换成按集编号的线路里的「第01集」：日期、期号丢了，后面按日期起名的线路就都认不出这一集了
             if (epName.let { it == null || !(Eps.named(it, t.name) && !Eps.named(found, t.name)) &&
                     (Eps.same(found, it, t.name) || Eps.number(found, t.name)?.let { n -> n == Eps.number(it, t.name) } == true) }) epName = found
-            if (tryLine(c, cand, cand.episodes[i - 1], startMs)) return
+            if (tryLine(c, cand, cand.episodes[i - 1], startMs)) {
+                switchPrev = null
+                lastManualTarget = null
+                return
+            }
             // 断网了不是线路的错：不记失败，也别一条条换下去
             if (!Lines.online(ctx)) {
                 set.failed.remove(cand.key)
+                if (only != null) restoreSwitchSnapshot()
                 player.stop()
                 status = null
                 fail = "网络断了。网络好了按 OK 重试"
                 return
             }
             if (!Prefs.autoLine && only == null && tried.size >= 1) {
-                fail = "${cand.siteName} · ${cand.flag} 播不了（${set.failed[cand.key]}）。按右键换一条线路"
+                fail = "${cleanSite(cand.siteName)} · ${cand.flag} 播不了（${set.failed[cand.key]}）。按右键换一条线路"
                 status = null
                 return
             }
             if (only != null) {
-                fail = "${cand.siteName} · ${cand.flag} 播不了（${set.failed[cand.key]}）"
+                restoreSwitchSnapshot()
+                fail = "${cleanSite(cand.siteName)} · ${cand.flag} 播不了（${set.failed[cand.key]}）"
                 status = null
                 return
             }
@@ -785,13 +820,22 @@ class PlaySession(
         }
         var selected = info
         var ok = false
+        var lastBadFmt = false
         val urls = (listOf(info.url) + info.alternatives).distinct().take(4)
         for ((idx, url) in urls.withIndex()) {
             selected = if (idx == 0) info else info.copy(url = url, alternatives = emptyList())
-            status = if (idx == 0) "缓冲中…" else "正在尝试同线路的备用画质…"
+            status = if (idx == 0) "缓冲中…" else "正在尝试同线路备用地址（${idx + 1}/${urls.size}）…"
             enter(Phase.BUFFER)
+            val fmt = selected.format ?: withContext(Dispatchers.IO) { formatOf(selected) }
+            selected.format = fmt
+            if (fmt == "html" || fmt == "bad") {
+                lastBadFmt = true
+                Log.i(TAG, "✗ ${l.key} 地址 #${idx + 1} 返回非视频内容 ($fmt)，跳过")
+                continue
+            }
+            lastBadFmt = false
             ok = prepareStream(selected, startMs)
-            if (ok || !startupVideoError) break
+            if (ok) break
             player.stop()
         }
         if (!ok && !startupVideoError && reuse != null) {
@@ -800,8 +844,13 @@ class PlaySession(
             return tryLine(c, l, e, startMs)
         }
         if (!ok) {
-            set.failed.putIfAbsent(l.key, if (startupVideoError) "设备无法解码此视频" else "播放失败")
-            Log.i(TAG, "✗ ${l.key} 播放失败")
+            val reason = when {
+                startupVideoError -> "设备无法解码此视频"
+                lastBadFmt -> "返回了无效页面或失效链接"
+                else -> "视频加载超时或链接失效"
+            }
+            set.failed.putIfAbsent(l.key, reason)
+            Log.i(TAG, "✗ ${l.key} $reason")
             player.stop()
             return false
         }
@@ -947,7 +996,7 @@ class PlaySession(
         val info = runCatching { withTimeoutOrNull(RESOLVE_S * 1000L) { resolveInfo(ctx, c, l.siteKey, l.flag, e.url, allowWebSniff = false) } }.getOrNull()
         if (info == null) { prefetchText = null; return }
         val fmt = info.format ?: withContext(Dispatchers.IO) { formatOf(info) }
-        if (fmt == "html") { prefetchText = null; return }
+        if (fmt == "html" || fmt == "bad") { prefetchText = null; return }
         info.format = fmt
         pre = Pre(l.key, e.url, info, System.currentTimeMillis())
         val nf = MediaCache.factory(info.headers, MediaCache.play, background = true)
@@ -1087,8 +1136,8 @@ class PlaySession(
 
     companion object {
         /** 解析最多等几秒、换好地址后等出画面几秒、播放中卡住几秒算这条线路不行 */
-        const val RESOLVE_S = 45
-        const val READY_S = 25
+        const val RESOLVE_S = 30
+        const val READY_S = 18
         const val STALL_S = 20
         /** 冷启动取上次那个站点的详情最多等几秒 */
         const val COLD_S = 8
@@ -1127,27 +1176,36 @@ class PlaySession(
             return Parser.resolve(ctx, c, flag, p, withContext(Dispatchers.IO) { api.videoCheck() }, allowWebSniff = allowWebSniff)?.info
         }
 
-        /** 地址没扩展名时探一下响应头和开头几个字节，识别 HLS/DASH 及误返回的 HTML 网页 */
+        /** 从响应码、Content-Type 与前段字节判断流格式，拦截 HTML/JSON 报错页与 4xx/5xx */
+        internal fun classifyProbe(code: Int, contentType: String, head: String): String? {
+            if (code >= 400) return "bad"
+            val ct = contentType.lowercase()
+            val trimmed = head.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+            val lower = trimmed.lowercase()
+            return when {
+                trimmed.startsWith("#EXTM3U") || "mpegurl" in ct -> "hls"
+                "<MPD" in trimmed || "dash+xml" in ct -> "dash"
+                "text/html" in ct || lower.startsWith("<!doctype html") || lower.startsWith("<html") -> "html"
+                "application/json" in ct || (lower.startsWith("{") && ("\"code\"" in lower || "\"msg\"" in lower || "\"error\"" in lower)) -> "bad"
+                else -> null
+            }
+        }
+
+        /** 地址没扩展名时探一下响应头和开头几个字节，识别 HLS/DASH 及误返回的 HTML/错误页 */
         fun formatOf(p: PlayInfo): String? {
             val u = p.url.lowercase()
             if (".m3u8" in u) return "hls"
             if (".mpd" in u) return "dash"
-            if (Regex("\\.(mp4|mkv|flv|avi|mov)(\\?|$)").containsMatchIn(u)) return null
+            if (Regex("\\.(mp4|mkv|flv|avi|mov|webm)(\\?|#|$)").containsMatchIn(u)) return null
             return runCatching {
                 val req = Request.Builder().url(p.url).header("Range", "bytes=0-2047")
                 p.headers.forEach { (k, v) -> req.header(k, v) }
                 if (p.headers.keys.none { it.equals("User-Agent", true) }) req.header("User-Agent", "Mozilla/5.0 (Linux; Android 12) Chrome/120")
-                Net.client.newBuilder().callTimeout(8, java.util.concurrent.TimeUnit.SECONDS).build()
+                Net.sourceClient.newBuilder().callTimeout(6, java.util.concurrent.TimeUnit.SECONDS).build()
                     .newCall(req.build()).execute().use { r ->
-                        val ct = r.header("Content-Type").orEmpty().lowercase()
+                        val ct = r.header("Content-Type").orEmpty()
                         val head = r.body?.byteStream()?.let { s -> ByteArray(2048).let { b -> String(b, 0, s.read(b).coerceAtLeast(0)) } }.orEmpty()
-                        val trimmed = head.trimStart().lowercase()
-                        when {
-                            head.startsWith("#EXTM3U") || "mpegurl" in ct -> "hls"
-                            "<MPD" in head || "dash+xml" in ct -> "dash"
-                            "text/html" in ct || trimmed.startsWith("<!doctype html") || trimmed.startsWith("<html") -> "html"
-                            else -> null
-                        }
+                        classifyProbe(r.code, ct, head)
                     }
             }.getOrNull()
         }

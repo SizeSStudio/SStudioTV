@@ -73,34 +73,61 @@ object VodJson {
         }
     }
 
+    /** 规范化插件/解析返回的 URL：补全 `//` 协议头，过滤明显无效空白 */
+    internal fun normalizeUrl(raw: String): String {
+        val u = raw.trim()
+        return if (u.startsWith("//")) "https:$u" else u
+    }
+
     /**
      * 插件 playerContent 的结果。没给地址时：parse = 1 且原 id 本身是网页地址，交给解析；
      * 否则是插件在报错（{"msg": "还没有配置夸克 Cookie…", "url": ""}），把 msg 抛出去给界面显示——
      * 以前拿集的 id（base64、「a|||b」之类）当地址去播，只会得到一句看不懂的「播放失败」。
      */
     fun play(text: String, fallbackUrl: String): PlayInfo {
-        val o = root(text) ?: return PlayInfo(fallbackUrl, emptyMap(), parse = true, jx = false)
+        val o = root(text) ?: return PlayInfo(normalizeUrl(fallbackUrl), emptyMap(), parse = true, jx = false)
         val u = o.get("url")
-        // 多清晰度时 url 是 ["1080P", "http://…", "720P", "http://…"]
-        val variants = if (u?.isJsonArray == true) u.asJsonArray.toList().let { a ->
-            (if (a.size == 1) a else a.filterIndexed { i, _ -> i % 2 == 1 })
-                .mapNotNull { it.takeIf { v -> v.isJsonPrimitive && v.asJsonPrimitive.isString }?.asString?.trim() }
-                .filter { it.isNotBlank() }.distinct()
-        } else emptyList()
+        // 多清晰度时 url 可能是 ["1080P", "http://…", "720P", "http://…"] 或 "1080P$http://…#720P$http://…"
+        val variants = when {
+            u?.isJsonArray == true -> u.asJsonArray.toList().let { a ->
+                (if (a.size == 1) a else a.filterIndexed { i, _ -> i % 2 == 1 })
+                    .mapNotNull { it.takeIf { v -> v.isJsonPrimitive && v.asJsonPrimitive.isString }?.asString }
+                    .map(::normalizeUrl)
+                    .filter { it.isNotBlank() }.distinct()
+            }
+            u?.isJsonPrimitive == true && !u.asString.trim().startsWith("http") && "\$http" in u.asString -> {
+                u.asString.split('#').mapNotNull { seg ->
+                    val k = seg.indexOf('$')
+                    if (k >= 0) normalizeUrl(seg.substring(k + 1)) else null
+                }.filter { it.startsWith("http") }.distinct()
+            }
+            else -> emptyList()
+        }
         val url = when {
+            variants.isNotEmpty() -> variants.first()
             u == null || u.isJsonNull -> ""
-            u.isJsonArray -> variants.firstOrNull().orEmpty()
-            u.isJsonPrimitive -> u.asString
+            u.isJsonPrimitive -> normalizeUrl(u.asString)
             else -> ""
-        }.trim()
+        }
         val parse = o.int("parse", 0) == 1
-        if (url.isEmpty() && !(parse && fallbackUrl.startsWith("http"))) {
+        val normalizedFallback = normalizeUrl(fallbackUrl)
+        if (url.isEmpty() && !(parse && normalizedFallback.startsWith("http"))) {
             val msg = (o.str("msg") ?: o.str("message") ?: o.str("error"))?.trim()?.takeIf { it.isNotEmpty() }
             throw PluginError(msg ?: "插件没给播放地址")
         }
+        val headers = LinkedHashMap<String, String>()
+        (o.map("header").ifEmpty { o.map("headers") }).forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank()) headers[k.trim()] = v.trim()
+        }
+        (o.str("user-agent") ?: o.str("User-Agent"))?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            if (headers.keys.none { k -> k.equals("User-Agent", true) }) headers["User-Agent"] = it
+        }
+        (o.str("referer") ?: o.str("Referer"))?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            if (headers.keys.none { k -> k.equals("Referer", true) }) headers["Referer"] = it
+        }
         return PlayInfo(
-            url = url.ifBlank { fallbackUrl },
-            headers = o.map("header").ifEmpty { o.map("headers") },
+            url = url.ifBlank { normalizedFallback },
+            headers = headers,
             parse = parse,
             jx = o.int("jx", 0) == 1,
             alternatives = variants.drop(1),

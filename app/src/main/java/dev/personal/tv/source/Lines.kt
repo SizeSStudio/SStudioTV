@@ -208,6 +208,7 @@ object Lines {
                 }
             }
         }
+        if (force) SiteBreaker.clear()
         jobs.remove(t.id)?.cancel()
         val set = LineSet(t.id, t.name)
         sets[t.id] = set
