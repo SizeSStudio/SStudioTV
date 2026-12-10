@@ -131,8 +131,30 @@ data class Progress(
     fun epText(title: String) = dev.personal.tv.source.Eps.text(epName, ep, title, named?.not())
 
     val fraction get() = if (durationSec <= 0) 0f else (positionSec.toFloat() / durationSec).coerceIn(0f, 1f)
-    val finishedEp get() = durationSec > 0 && positionSec >= durationSec - 60
+    /**
+     * 按片长动态判定「已经看到片尾」：
+     * 长剧/综艺片尾通常 2–3 分钟，以前写死最后 60 秒导致片尾退出后首页/详情仍重播片尾。
+     */
+    val finishedEp get() = durationSec > 0 && positionSec >= (durationSec - endingWindowSec(durationSec)).coerceAtLeast(0)
     val remainingMin get() = ((durationSec - positionSec) / 60).coerceAtLeast(1)
+
+    companion object {
+        /** 按片长计算片尾窗口秒数（供 finishedEp 与播放器「下一集」浮标共用，保持单一真相源） */
+        fun endingWindowSec(durationSec: Int): Int = when {
+            durationSec <= 0 -> 0
+            durationSec >= 1200 -> 150          // 20 分钟以上正片：最后 2 分 30 秒
+            durationSec >= 600 -> 90            // 10–20 分钟短剧/番剧：最后 1 分 30 秒
+            durationSec >= 120 -> 45            // 2–10 分钟短片：最后 45 秒
+            else -> (durationSec / 6).coerceAtLeast(1)
+        }
+
+        /** 是否处于播放器内弹出「下一集」浮标的片尾区间（需已观看至少 1 分钟避免刚起播误弹） */
+        fun inEndingPrompt(positionSec: Int, durationSec: Int): Boolean {
+            if (durationSec < 120 || positionSec < 60) return false
+            val rem = durationSec - positionSec
+            return rem in 1..endingWindowSec(durationSec)
+        }
+    }
 }
 
 /**

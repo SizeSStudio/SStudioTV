@@ -52,4 +52,30 @@ class ResumeTest {
         assertEquals(1f, Progress("a", 1, 500, 100, 0).fraction, 1e-6f)
         assertEquals(0.5f, Progress("a", 1, 50, 100, 0).fraction, 1e-6f)
     }
+
+    @Test fun endingCreditsMarksEpisodeFinishedAndAdvancesNext() {
+        // 45 分钟电视剧，最后 2 分 30 秒内退出片尾应直接判定看完并切下一集
+        assertEquals(150, Progress.endingWindowSec(2700))
+        assertEquals(90, Progress.endingWindowSec(900))
+        assertEquals(45, Progress.endingWindowSec(300))
+        assertEquals(5, Progress.endingWindowSec(30))
+        assertEquals(0, Progress.endingWindowSec(0))
+
+        val creditsExit = Progress("2", 7, 2560, 2700, 0, "s|f", false, "第07集", false, "第08集")
+        assertEquals(true, creditsExit.finishedEp)
+        val nextTg = Resume.target(drama, creditsExit, null)!!
+        assertEquals(8, nextTg.ep)
+        assertEquals("第08集", nextTg.name)
+        assertEquals(false, nextTg.resume)
+
+        val midExit = Progress("2", 7, 2400, 2700, 0, "s|f", false, "第07集", false, "第08集")
+        assertEquals(false, midExit.finishedEp)
+        assertEquals(true, Resume.target(drama, midExit, null)!!.resume)
+
+        // 播放器片尾浮标窗口检查
+        assertEquals(true, Progress.inEndingPrompt(2560, 2700))
+        assertEquals(false, Progress.inEndingPrompt(2400, 2700))
+        assertEquals(false, Progress.inEndingPrompt(30, 150)) // 刚起播不足 60s 不弹
+        assertEquals(false, Progress.inEndingPrompt(2700, 2700)) // 剩余 0 秒交由 onEnded
+    }
 }

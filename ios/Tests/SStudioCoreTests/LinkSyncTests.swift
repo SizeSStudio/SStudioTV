@@ -184,4 +184,15 @@ struct LinkSyncTests {
         #expect(wire.resume == nil)
         #expect(wire.positionSec == 50)
     }
+
+    @Test("Progress ending window scales with episode duration")
+    func progressEndingWindowScalesWithDuration() {
+        #expect(Progress.endingWindowSec(durationSec: 2700) == 150)
+        #expect(Progress.endingWindowSec(durationSec: 900) == 90)
+        #expect(Progress.endingWindowSec(durationSec: 300) == 45)
+        let credits = Progress(titleId: "1", ep: 3, positionSec: 2560, durationSec: 2700, lastWatched: 100)
+        #expect(credits.finishedEp == true)
+        let mid = Progress(titleId: "1", ep: 3, positionSec: 2400, durationSec: 2700, lastWatched: 100)
+        #expect(mid.finishedEp == false)
+    }
 }

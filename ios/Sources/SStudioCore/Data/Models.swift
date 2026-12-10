@@ -237,8 +237,16 @@ public struct Progress: Codable, Sendable, Equatable, Hashable {
         return min(max(Float(positionSec) / Float(durationSec), 0), 1)
     }
 
+    public static func endingWindowSec(durationSec: Int) -> Int {
+        if durationSec <= 0 { return 0 }
+        if durationSec >= 1200 { return 150 }
+        if durationSec >= 600 { return 90 }
+        if durationSec >= 120 { return 45 }
+        return max(durationSec / 6, 1)
+    }
+
     public var finishedEp: Bool {
-        durationSec > 0 && positionSec >= durationSec - 60
+        durationSec > 0 && positionSec >= max(durationSec - Self.endingWindowSec(durationSec: durationSec), 0)
     }
 
     public var remainingMin: Int {

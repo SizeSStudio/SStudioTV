@@ -243,9 +243,15 @@ private fun HeroInfo(t: Title, p: Progress?, hotRank: Int) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(4.dp).background(Palette.Star, CircleShape))
             Spacer(Modifier.width(6.dp))
+            val tg = p?.let { resumeTarget(t, it) }
             val eyebrow = when {
                 p != null && Store.newEpisodes(t, p) > 0 -> "有更新 · 你看完了第 ${p.ep} 集，已更新至 ${t.airedEps} 集"
+                p != null && t.isEpisodic && p.finishedEp && tg != null && !tg.resume ->
+                    "看完${p.epText(t.name)} · 下一集 ${tg.text(t)}" + (restText(t, p)?.let { " · $it" } ?: "")
+                p != null && t.isEpisodic && p.finishedEp ->
+                    "看完${p.epText(t.name)}" + (restText(t, p)?.let { " · $it" } ?: "")
                 p != null && t.isEpisodic -> "继续观看 · ${p.epText(t.name)} · 剩余 ${p.remainingMin} 分钟" + (restText(t, p)?.let { " · $it" } ?: "")
+                p != null && p.finishedEp -> "看完了 · 电影"
                 p != null -> "继续观看 · 电影 · 剩余 ${p.remainingMin} 分钟"
                 hotRank >= 0 -> "豆瓣 · 最近热门" + if (t.ratingCount > 0) " · ${fmtWan(t.ratingCount)}人评价" else ""
                 else -> t.kind.label
@@ -348,8 +354,10 @@ private fun ContinueCard(t: Title, p: Progress, modifier: Modifier, onFocus: () 
                 .padding(start = 11.dp, end = 11.dp, top = 36.dp, bottom = 12.dp),
         ) {
             T(t.name, 12.5.sp, weight = FontWeight.SemiBold)
+            val tg = resumeTarget(t, p)
             val sub = when {
                 newEps > 0 -> "看完第 ${p.ep} 集 · 更新到第 ${t.airedEps} 集"
+                t.isEpisodic && p.finishedEp && tg != null && !tg.resume -> "看完${p.epText(t.name)} · 点按播${tg.text(t)}"
                 t.isEpisodic && p.finishedEp -> "看完${p.epText(t.name)}"
                 t.isEpisodic -> "${p.epText(t.name)} · 剩 ${p.remainingMin} 分钟"
                 p.finishedEp -> "看完了"
