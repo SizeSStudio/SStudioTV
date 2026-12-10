@@ -69,9 +69,11 @@ import androidx.compose.ui.platform.LocalContext
 import dev.personal.tv.ui.LocalNav
 import dev.personal.tv.ui.Route
 import dev.personal.tv.ui.components.Focusable
+import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.PosterCell
 import dev.personal.tv.ui.components.T
 import dev.personal.tv.ui.components.TopAlignScroll
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.components.remembered
 import dev.personal.tv.ui.theme.Dimens
 import dev.personal.tv.ui.theme.Palette
@@ -126,7 +128,7 @@ fun SearchScreen() {
         // ------------- 左：输入 -------------
         Column(Modifier.padding(start = Dimens.SafeH, top = 32.dp).width(304.dp)) {
             Row(
-                Modifier.fillMaxWidth().height(48.dp).background(Palette.Ghost8, RoundedCornerShape(10.dp)).padding(horizontal = 14.dp),
+                Modifier.fillMaxWidth().height(48.dp).glassSurface(12.dp, GlassTone.RAIL).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Filled.Search, null, Modifier.size(16.dp), tint = Palette.T2)
@@ -154,11 +156,17 @@ fun SearchScreen() {
             Focusable(
                 { if (!ime) { q = ""; ime = true } else { runCatching { field.requestFocus() }; kb?.show() } },
                 Modifier.padding(top = 10.dp).fillMaxWidth().remembered(mem, "k:ime"),
-                corner = 8.dp, scale = 1.03f, ring = false,
+                corner = 10.dp, scale = 1.03f, ring = false,
             ) { f ->
                 Row(
                     Modifier.fillMaxWidth()
-                        .background(if (f) Color.White else if (ime) Color.White.copy(alpha = 0.16f) else Palette.Ghost6)
+                        .then(
+                            when {
+                                f -> Modifier.background(Color.White)
+                                ime -> Modifier.glassSurface(10.dp, GlassTone.LENS)
+                                else -> Modifier.glassSurface(10.dp, GlassTone.CONTROL)
+                            },
+                        )
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,

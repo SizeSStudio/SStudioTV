@@ -62,12 +62,14 @@ import dev.personal.tv.ui.components.DisplayTitle
 import dev.personal.tv.ui.components.DoubanTag
 import dev.personal.tv.ui.components.FocusMemory
 import dev.personal.tv.ui.components.Focusable
+import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.Hint
 import dev.personal.tv.ui.components.PosterCell
 import dev.personal.tv.ui.components.Stars
 import dev.personal.tv.ui.components.T
 import dev.personal.tv.ui.components.Toggle
 import dev.personal.tv.ui.components.TopAlignScroll
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.components.remembered
 import dev.personal.tv.ui.theme.Dimens
 import dev.personal.tv.ui.theme.Palette
@@ -129,7 +131,7 @@ fun FindScreen(mem: FocusMemory, embedded: Boolean = false) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
-                    Modifier.background(Palette.Ghost6, RoundedCornerShape(50)).padding(3.dp),
+                    Modifier.glassSurface(18.dp, GlassTone.RAIL).padding(3.dp),
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     KINDS.forEachIndexed { i, k ->
@@ -246,8 +248,8 @@ private fun OptionList(options: List<String>, value: Int, pick: (Int) -> Unit) {
     val cols = (options.size + 10) / 11
     val rows = (options.size + cols - 1) / cols
     Row(
-        Modifier.shadow(18.dp, RoundedCornerShape(10.dp))
-            .background(Color(0xFF1D2025), RoundedCornerShape(10.dp)).padding(5.dp),
+        Modifier.shadow(18.dp, RoundedCornerShape(12.dp))
+            .glassSurface(12.dp, GlassTone.PANEL).padding(6.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         for (c in 0 until cols) {
@@ -353,7 +355,7 @@ private fun PosterGridWithInfo(titles: List<Title>, mem: FocusMemory, grid: Lazy
 @Composable
 private fun InfoPanel(t: Title, modifier: Modifier) {
     Column(
-        modifier.fillMaxSize().background(Palette.Ghost6, RoundedCornerShape(11.dp)).padding(horizontal = 16.dp, vertical = 17.dp),
+        modifier.fillMaxSize().glassSurface(12.dp, GlassTone.PANEL).padding(horizontal = 16.dp, vertical = 17.dp),
     ) {
         DisplayTitle(t.name, if (t.name.length > 4) 19.sp else 23.sp)
         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

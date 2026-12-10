@@ -45,7 +45,9 @@ import dev.personal.tv.data.Title
 import dev.personal.tv.ui.components.EdgeScroll
 import dev.personal.tv.ui.components.Focusable
 import dev.personal.tv.ui.components.FocusMemory
+import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.T
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.screens.DetailScreen
 import dev.personal.tv.ui.screens.MainScreen
 import dev.personal.tv.ui.screens.PlayerScreen
@@ -283,8 +285,8 @@ private fun ToastHost(nav: Navigator) {
         ) {
             T(
                 last, 11.sp, Palette.T1,
-                modifier = Modifier.background(Color(0xE6181B21), RoundedCornerShape(50))
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.glassSurface(tone = GlassTone.PANEL)
+                    .padding(horizontal = 18.dp, vertical = 9.dp),
             )
         }
     }
@@ -295,7 +297,7 @@ private fun ContextMenu(t: Title, items: List<MenuItem>, nav: Navigator) {
     val first = remember { FocusRequester() }
     Dialog(onDismissRequest = nav::closeMenu, properties = DialogProperties(usePlatformDefaultWidth = false)) { TvScale {
         Column(
-            Modifier.width(260.dp).background(Palette.Panel, RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 18.dp),
+            Modifier.width(268.dp).glassSurface(16.dp, GlassTone.PANEL).padding(horizontal = 16.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             T(t.name, 17.sp, weight = FontWeight.Bold, serif = true, modifier = Modifier.padding(start = 10.dp))

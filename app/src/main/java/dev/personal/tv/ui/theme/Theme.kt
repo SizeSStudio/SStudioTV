@@ -47,8 +47,8 @@ object Dimens {
 
 val Serif = FontFamily.Serif
 
-/** 焦点移动等动效统一用的缓出曲线 */
-val EaseOut = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
+/** 焦点移动与玻璃切换统一用的缓出曲线（对齐 Liquid Glass 的弹性减速节奏） */
+val EaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
 
 @Composable
 fun AppTheme(content: @Composable () -> Unit) = TvScale {

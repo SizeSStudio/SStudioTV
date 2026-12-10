@@ -84,6 +84,7 @@ import dev.personal.tv.ui.components.DoubanTag
 import dev.personal.tv.ui.components.EdgeScroll
 import dev.personal.tv.ui.components.FocusMemory
 import dev.personal.tv.ui.components.Focusable
+import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.NoScroll
 import dev.personal.tv.ui.components.PillButton
 import dev.personal.tv.ui.components.PosterArt
@@ -96,6 +97,7 @@ import dev.personal.tv.ui.components.Backdrop
 import dev.personal.tv.ui.components.dashedBorder
 import dev.personal.tv.ui.components.fmtTime
 import dev.personal.tv.ui.components.fmtWan
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.components.remembered
 import dev.personal.tv.ui.theme.Dimens
 import dev.personal.tv.ui.theme.Palette
@@ -305,7 +307,7 @@ fun DetailScreen(r: Route.Detail) {
 @Composable
 private fun DoubanBox(t: Title, modifier: Modifier) {
     Row(
-        modifier.background(Color.White.copy(alpha = 0.07f), RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
+        modifier.glassSurface(12.dp, GlassTone.CONTROL).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (t.fromSource) {

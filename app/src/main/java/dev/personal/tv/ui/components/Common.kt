@@ -171,11 +171,10 @@ fun Score(t: Title, size: TextUnit, star: Boolean = false) {
 fun KeyCap(key: String) {
     Box(
         Modifier.defaultMinSize(minWidth = 20.dp, minHeight = 16.dp)
-            .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(4.dp))
-            .border(0.75.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(4.dp))
+            .glassSurface(4.dp, GlassTone.CONTROL)
             .padding(horizontal = 5.dp, vertical = 1.dp),
         contentAlignment = Alignment.Center,
-    ) { T(key, 8.sp, Palette.T1.copy(alpha = 0.9f), FontWeight.SemiBold) }
+    ) { T(key, 8.sp, Palette.T1.copy(alpha = 0.92f), FontWeight.SemiBold) }
 }
 
 @Composable
@@ -280,7 +279,7 @@ fun PosterCell(
 // 按钮、胶囊、分段
 // ---------------------------------------------------------------------------
 
-/** 胶囊按钮：未聚焦半透明，聚焦白底黑字 */
+/** 胶囊按钮：未聚焦半透明液态玻璃，聚焦白底黑字 */
 @Composable
 fun PillButton(
     onClick: () -> Unit,
@@ -291,14 +290,14 @@ fun PillButton(
     content: @Composable RowScope.(fg: Color) -> Unit,
 ) {
     Focusable(onClick, modifier, corner = height / 2, scale = 1.05f, ring = false, onFocus = onFocus) { f ->
-        val bg = when {
-            f -> Color.White
-            primary -> Color.White.copy(alpha = 0.9f)
-            else -> Palette.Ghost
-        }
         val fg = if (f || primary) Palette.Bg else Palette.T1
+        val surface = when {
+            f -> Modifier.background(Color.White)
+            primary -> Modifier.background(Color.White.copy(alpha = 0.92f))
+            else -> Modifier.glassSurface(height / 2, GlassTone.CONTROL)
+        }
         Row(
-            Modifier.height(height).background(bg).padding(horizontal = height * 0.47f),
+            Modifier.height(height).then(surface).padding(horizontal = height * 0.47f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) { content(fg) }
@@ -321,10 +320,16 @@ fun Chip(
     selectedFg: Color = if (selectedBg.alpha > 0.5f) Palette.Bg else Palette.T1,
 ) {
     Focusable(onClick, modifier, corner = height / 2, scale = 1.04f, ring = false, onFocus = onFocus) { f ->
-        val bg = when { f -> Color.White; selected -> selectedBg; else -> idleBg }
         val fg = when { f -> Palette.Bg; selected -> selectedFg; else -> Palette.T2 }
+        val surface = when {
+            f -> Modifier.background(Color.White)
+            selected && selectedBg.alpha > 0.5f -> Modifier.background(selectedBg)
+            selected -> Modifier.glassSurface(height / 2, GlassTone.LENS)
+            idleBg.alpha > 0f -> Modifier.glassSurface(height / 2, GlassTone.CONTROL)
+            else -> Modifier
+        }
         Row(
-            Modifier.heightIn(min = height).background(bg).padding(horizontal = 9.dp, vertical = 4.dp),
+            Modifier.heightIn(min = height).then(surface).padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             T(text, size, fg, if (selected || f) FontWeight.SemiBold else FontWeight.Normal)

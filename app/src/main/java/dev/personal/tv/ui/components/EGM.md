@@ -19,6 +19,7 @@ Shared Jetpack Compose UI primitives for the Android TV interface (and selected 
 - `[Focus.kt:FocusMemory]`, `[Focus.kt:remembered]` — Per-screen/tab focus restoration state (`lastKey`, `pending`, `restored`) and `Modifier.remembered` for restoring focus to `lastKey` or an `isDefault` fallback.
 - `[Focus.kt:dpadClick]`, `[Focus.kt:Focusable]` — D-pad/touch click & menu key handler (`DirectionCenter`, `Enter`, `NumPadEnter`, repeat long-press, `Key.Menu`, tap/long-press) and unified focusable container with `180ms` `EaseOut` scale (`1.08f`) and dual-stroke focus ring (`1.5dp` dark gap + `2dp` white border).
 - `[Focus.kt:EdgeSpec]`, `[Focus.kt:TopAlignSpec]`, `[Focus.kt:NoScrollSpec]`, `[Focus.kt:EdgeScroll]`, `[Focus.kt:TopAlignScroll]`, `[Focus.kt:NoScroll]` — `BringIntoViewSpec` implementations and `LocalBringIntoViewSpec` providers for padded edge scrolling, row-top paging, and disabled focus scrolling.
+- `[Glass.kt:GlassTone]`, `[Glass.kt:glassSurface]`, `[Glass.kt:glassDrawer]` — Zero-allocation `drawWithCache` smoked Liquid Glass chrome (`RAIL`, `CONTROL`, `PANEL`, `LENS`) and full-height side-drawer specular rim, strictly avoiding `RenderEffect` real-time blur for low-end Android TV 60fps compatibility.
 - `[Lifecycle.kt:OnAppHidden]` — `@Composable OnAppHidden(onHide: () -> Unit, onShow: () -> Unit = {})`: lifecycle observer firing when the app moves to background (`ON_STOP`) and returns (`ON_START`).
 
 ## Invariants

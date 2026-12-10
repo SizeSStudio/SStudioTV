@@ -84,6 +84,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import dev.personal.tv.data.Catalog
 import dev.personal.tv.data.Prefs
+import dev.personal.tv.data.Progress
 import dev.personal.tv.source.Eps
 import dev.personal.tv.source.Lines
 import dev.personal.tv.source.PlayLine
@@ -91,8 +92,11 @@ import dev.personal.tv.source.Sources
 import dev.personal.tv.ui.LocalNav
 import dev.personal.tv.ui.Route
 import dev.personal.tv.ui.components.Backdrop
+import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.OnAppHidden
 import dev.personal.tv.ui.components.fmtTime
+import dev.personal.tv.ui.components.glassDrawer
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.screens.PlaySession
 import dev.personal.tv.ui.screens.PlayerPrefs
 import dev.personal.tv.ui.theme.Palette
@@ -153,6 +157,12 @@ fun PhonePlayer(r: Route.Player) {
 
     val pos = ((dragPos?.toLong() ?: ps.posMs) / 1000).toInt()
     val dur = (ps.durMs / 1000).toInt()
+    var nextDismissedFor by remember { mutableStateOf<String?>(null) }
+    val epKey = "${ps.ep}|${ps.epName}"
+    val nextEpName = if (t.isEpisodic) ps.nextName else null
+    val showNextPrompt = !locked && panel == null && ps.fail == null && !ps.askContinue &&
+        ps.phase == PlaySession.Phase.PLAY && nextEpName != null && nextDismissedFor != epKey &&
+        Progress.inEndingPrompt(pos, dur)
     fun touch() { ps.touch(); poke = System.nanoTime() }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -183,7 +193,10 @@ fun PhonePlayer(r: Route.Player) {
 
         // ---------------- 中间的提示 ----------------
         ps.status?.let { st ->
-            if (ps.fail == null) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (ps.fail == null) Column(
+                Modifier.align(Alignment.Center).glassSurface(16.dp, GlassTone.PANEL).padding(horizontal = 24.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Tx(st, 15.sp, Palette.T1, FontWeight.SemiBold)
                 ps.detail()?.let { Tx(it, 12.5.sp, Palette.T2, modifier = Modifier.padding(top = 6.dp)) }
                 if (ps.set.lines.isNotEmpty() || !ps.discovered) Tx("点「线路」可以手动选", 11.5.sp, Palette.T3, modifier = Modifier.padding(top = 4.dp))
@@ -192,7 +205,37 @@ fun PhonePlayer(r: Route.Player) {
         // 画面出来以后右上角小字：暂停时缓冲进度和时间，卡住时速度
         ps.cornerText()?.let {
             Tx(it, 12.sp, Palette.T1, modifier = Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.displayCutout).padding(top = 12.dp, end = 16.dp)
-                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 5.dp))
+                .glassSurface(tone = GlassTone.PANEL).padding(horizontal = 12.dp, vertical = 6.dp))
+        }
+        // 片尾悬浮玻璃「下一集」按钮：一键切集，不打断画面
+        AnimatedVisibility(
+            showNextPrompt,
+            Modifier.align(Alignment.BottomEnd).windowInsetsPadding(WindowInsets.displayCutout)
+                .padding(end = 18.dp, bottom = if (controls) 92.dp else 22.dp),
+            enter = fadeIn(tween(200)) + slideInHorizontally(tween(240)) { it / 3 },
+            exit = fadeOut(tween(160)),
+        ) {
+            val n = nextEpName ?: return@AnimatedVisibility
+            val rem = (dur - pos).coerceAtLeast(1)
+            Row(
+                Modifier.glassSurface(20.dp, GlassTone.PANEL).padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.clickable { ps.playNext(); touch() }, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Tx("即将播完 · 剩 ${fmtTime(rem)}", 10.5.sp, Palette.T2)
+                    Tx("下一集 · ${ps.nextText(n)}", 13.5.sp, Palette.T1, FontWeight.Bold)
+                }
+                Box(
+                    Modifier.clip(RoundedCornerShape(14.dp)).background(Color.White)
+                        .clickable { ps.playNext(); touch() }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) { Tx("立即播", 12.sp, PC.Bg, FontWeight.SemiBold) }
+                Box(
+                    Modifier.size(28.dp).clip(CircleShape).clickable { nextDismissedFor = epKey },
+                    contentAlignment = Alignment.Center,
+                ) { Tx("×", 16.sp, Palette.T2) }
+            }
         }
         ps.fail?.let {
             Dialog(Modifier.align(Alignment.Center), "播放不了", it) {
@@ -211,7 +254,7 @@ fun PhonePlayer(r: Route.Player) {
             }
         }
         gesture?.let {
-            Tx(it, 17.sp, Color.White, FontWeight.Bold, modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(10.dp)).padding(horizontal = 18.dp, vertical = 10.dp))
+            Tx(it, 17.sp, Color.White, FontWeight.Bold, modifier = Modifier.align(Alignment.Center).glassSurface(12.dp, GlassTone.PANEL).padding(horizontal = 18.dp, vertical = 10.dp))
         }
 
         // ---------------- 控制栏 ----------------
@@ -239,7 +282,7 @@ fun PhonePlayer(r: Route.Player) {
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(Color.White.copy(alpha = 0.16f))
+                            .glassSurface(tone = GlassTone.CONTROL)
                             .clickable {
                                 touch()
                                 ps.save()
@@ -315,7 +358,7 @@ fun PhonePlayer(r: Route.Player) {
             exit = slideOutHorizontally(tween(200)) { it } + fadeOut(tween(180)),
         ) {
             Column(
-                Modifier.width(340.dp).fillMaxHeight().background(Color(0xF014171C))
+                Modifier.width(340.dp).fillMaxHeight().glassDrawer()
                     .windowInsetsPadding(WindowInsets.displayCutout).padding(top = 18.dp),
             ) {
                 when (panel) {
@@ -434,7 +477,7 @@ private fun GestureLayer(ps: PlaySession, locked: Boolean, activity: Activity?, 
 
 @Composable
 private fun Dialog(modifier: Modifier, title: String, text: String, buttons: @Composable () -> Unit) {
-    Column(modifier.width(380.dp).background(Color(0xF01A1D23), RoundedCornerShape(14.dp)).padding(20.dp)) {
+    Column(modifier.width(380.dp).glassSurface(16.dp, GlassTone.PANEL).padding(20.dp)) {
         Tx(title, 17.sp, if (title == "播放不了") Palette.Bad else Palette.T1, FontWeight.Bold)
         Tx(text, 13.sp, Palette.T2, lines = 4, lineHeight = 19.sp, modifier = Modifier.padding(top = 6.dp))
         Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }

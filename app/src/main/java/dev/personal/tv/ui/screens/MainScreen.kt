@@ -40,7 +40,9 @@ import dev.personal.tv.ui.Tab
 import dev.personal.tv.ui.components.Clock
 import dev.personal.tv.ui.components.FocusMemory
 import dev.personal.tv.ui.components.Focusable
+import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.T
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.components.remembered
 import dev.personal.tv.ui.theme.Dimens
 import dev.personal.tv.ui.theme.Palette
@@ -75,7 +77,7 @@ fun MainScreen() {
 private fun TopBar(mem: FocusMemory, tabReqs: Map<Tab, FocusRequester>) {
     val nav = LocalNav.current
     Row(
-        Modifier.fillMaxWidth().padding(start = Dimens.SafeH, end = Dimens.SafeH, top = 20.dp).heightIn(min = 36.dp),
+        Modifier.fillMaxWidth().padding(start = Dimens.SafeH, end = Dimens.SafeH, top = 18.dp).heightIn(min = 38.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -83,72 +85,82 @@ private fun TopBar(mem: FocusMemory, tabReqs: Map<Tab, FocusRequester>) {
                 .focusProperties { enter = { tabReqs.getValue(nav.tab) } }
                 .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            // 搜索独立悬浮玻璃胶囊（与标签轨保持 ≥10dp 间距，遵循 Liquid Glass 不粘连原则）
             Focusable(
                 onClick = { nav.openSearch() },
-                modifier = Modifier.padding(end = 8.dp).remembered(mem, "tab:search"),
-                corner = 16.dp, scale = 1.05f, ring = false,
+                modifier = Modifier.remembered(mem, "tab:search"),
+                corner = 18.dp, scale = 1.05f, ring = false,
             ) { f ->
                 Row(
-                    Modifier.heightIn(min = 32.dp)
-                        .background(if (f) Color.White else Color.White.copy(alpha = 0.1f))
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    Modifier.heightIn(min = 36.dp)
+                        .then(if (f) Modifier.background(Color.White) else Modifier.glassSurface(18.dp, GlassTone.CONTROL))
+                        .padding(horizontal = 14.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(Icons.Filled.Search, "搜索", Modifier.size(14.dp), tint = if (f) Palette.Bg else Palette.T1)
-                    T("搜索", 12.sp, if (f) Palette.Bg else Palette.T2, if (f) FontWeight.SemiBold else FontWeight.Normal)
+                    T("搜索", 12.sp, if (f) Palette.Bg else Palette.T1.copy(alpha = 0.86f), if (f) FontWeight.SemiBold else FontWeight.Medium)
                 }
             }
-            Tab.entries.forEach { t ->
-                val selected = nav.tab == t
-                Focusable(
-                    onClick = { nav.selectTab(t, focusContent = true) },
-                    modifier = Modifier.focusRequester(tabReqs.getValue(t)).remembered(mem, "tab:${t.name}"),
-                    corner = 16.dp, scale = 1.05f, ring = false,
-                    onFocus = { nav.selectTab(t) },
-                ) { f ->
-                    Box(
-                        Modifier.heightIn(min = 32.dp).background(if (f) Color.White else Color.Transparent)
-                            .drawBehind {
-                                if (selected && !f) {
-                                    val inset = 14.dp.toPx()
-                                    drawRoundRect(
-                                        Color.White, Offset(inset, size.height - 3.dp.toPx()),
-                                        Size(size.width - 2 * inset, 2.dp.toPx()), CornerRadius(1.dp.toPx()),
-                                    )
-                                }
-                            }
-                            .padding(horizontal = 14.dp, vertical = 4.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        T(
-                            t.label, 12.5.sp,
-                            when { f -> Palette.Bg; selected -> Palette.T1; else -> Palette.T2 },
-                            if (selected || f) FontWeight.SemiBold else FontWeight.Normal,
-                        )
+            // 主导航分段玻璃轨道（GlassTabs 视觉语言：外层深烟熏玻璃轨 + 当前选中项玻璃透镜）
+            Row(
+                Modifier.glassSurface(19.dp, GlassTone.RAIL).padding(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Tab.entries.forEach { t ->
+                    val selected = nav.tab == t
+                    Focusable(
+                        onClick = { nav.selectTab(t, focusContent = true) },
+                        modifier = Modifier.focusRequester(tabReqs.getValue(t)).remembered(mem, "tab:${t.name}"),
+                        corner = 16.dp, scale = 1.04f, ring = false,
+                        onFocus = { nav.selectTab(t) },
+                    ) { f ->
+                        val surface = when {
+                            f -> Modifier.background(Color.White)
+                            selected -> Modifier.glassSurface(16.dp, GlassTone.LENS)
+                            else -> Modifier
+                        }
+                        Box(
+                            Modifier.heightIn(min = 30.dp).then(surface).padding(horizontal = 14.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            T(
+                                t.label, 12.5.sp,
+                                when { f -> Palette.Bg; selected -> Palette.T1; else -> Palette.T2 },
+                                if (selected || f) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        }
                     }
                 }
             }
         }
         Spacer(Modifier.weight(1f))
-        Clock()
-        Spacer(Modifier.width(12.dp))
-        Focusable(
-            onClick = { nav.openSettings() },
-            modifier = Modifier.remembered(mem, "tab:settings"),
-            corner = 16.dp, scale = 1.05f, ring = false,
-        ) { f ->
-            Row(
-                Modifier.heightIn(min = 32.dp)
-                    .background(if (f) Color.White else Color.White.copy(alpha = 0.06f))
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Icon(Icons.Filled.Settings, "设置", Modifier.size(14.dp), tint = if (f) Palette.Bg else Palette.T2)
-                T("设置", 12.sp, if (f) Palette.Bg else Palette.T2, if (f) FontWeight.SemiBold else FontWeight.Normal)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                Modifier.heightIn(min = 36.dp).glassSurface(18.dp, GlassTone.RAIL).padding(horizontal = 13.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) { Clock() }
+            Focusable(
+                onClick = { nav.openSettings() },
+                modifier = Modifier.remembered(mem, "tab:settings"),
+                corner = 18.dp, scale = 1.05f, ring = false,
+            ) { f ->
+                Row(
+                    Modifier.heightIn(min = 36.dp)
+                        .then(if (f) Modifier.background(Color.White) else Modifier.glassSurface(18.dp, GlassTone.CONTROL))
+                        .padding(horizontal = 14.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(Icons.Filled.Settings, "设置", Modifier.size(14.dp), tint = if (f) Palette.Bg else Palette.T1.copy(alpha = 0.86f))
+                    T("设置", 12.sp, if (f) Palette.Bg else Palette.T1.copy(alpha = 0.86f), if (f) FontWeight.SemiBold else FontWeight.Medium)
+                }
             }
         }
     }

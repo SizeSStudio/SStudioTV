@@ -72,12 +72,16 @@ import dev.personal.tv.ui.LocalNav
 import dev.personal.tv.ui.Route
 import dev.personal.tv.ui.components.Chip
 import dev.personal.tv.ui.components.Focusable
+import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.Hint
+import dev.personal.tv.ui.components.KeyCap
 import dev.personal.tv.ui.components.PillButton
 import dev.personal.tv.ui.components.T
 import dev.personal.tv.ui.components.Toggle
 import dev.personal.tv.ui.components.Backdrop
 import dev.personal.tv.ui.components.OnAppHidden
+import dev.personal.tv.ui.components.glassDrawer
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.source.Eps
 import dev.personal.tv.source.Lines
 import dev.personal.tv.source.PlayLine
@@ -145,6 +149,10 @@ fun PlayerScreen(r: Route.Player) {
     val dur = (ps.durMs / 1000).toInt()
     val shownPos = preview?.let { (it / 1000).toInt() } ?: pos
     val seekOk = hasPicture && ps.fail == null && !ps.askContinue && !sheet && !strip
+    val nextEpName = if (t.isEpisodic) ps.nextName else null
+    // 进入片尾窗口且处于纯净播放态时弹出液态玻璃「下一集」浮标，按 OK 一步切集、按返回照常退出
+    val showNextPrompt = idle && hasPicture && ps.playing && nextEpName != null && !ps.askContinue &&
+        Progress.inEndingPrompt(pos, dur)
 
     val catcher = remember { FocusRequester() }
     val playReq = remember { FocusRequester() }
@@ -277,7 +285,7 @@ fun PlayerScreen(r: Route.Player) {
         ps.status?.let { st ->
             if (ps.fail == null) Column(
                 Modifier.align(Alignment.Center)
-                    .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    .glassSurface(16.dp, GlassTone.PANEL)
                     .padding(horizontal = 28.dp, vertical = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -294,7 +302,35 @@ fun PlayerScreen(r: Route.Player) {
         // 出画面以后右上角小字：暂停时看缓冲了多少、几点了；中途卡住时看是不是还在下数据
         ps.cornerText()?.let {
             T(it, 10.sp, Palette.T1, modifier = Modifier.align(Alignment.TopEnd).padding(top = Dimens.SafeV, end = Dimens.SafeH)
-                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 5.dp))
+                .glassSurface(tone = GlassTone.PANEL).padding(horizontal = 12.dp, vertical = 6.dp))
+        }
+        // 片尾悬浮玻璃「下一集」提示：不遮挡主画面，按 OK 一步切集
+        AnimatedVisibility(
+            showNextPrompt,
+            Modifier.align(Alignment.BottomEnd).padding(end = Dimens.SafeH, bottom = Dimens.SafeV + 6.dp),
+            enter = fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 3 },
+            exit = fadeOut(tween(180)),
+        ) {
+            val n = nextEpName ?: return@AnimatedVisibility
+            val rem = (dur - pos).coerceAtLeast(1)
+            Row(
+                Modifier.glassSurface(20.dp, GlassTone.PANEL).padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    T("即将播完 · 剩 ${fmtTime(rem)}", 9.5.sp, Palette.T2)
+                    T("下一集 · ${ps.nextText(n)}", 13.5.sp, Palette.T1, FontWeight.Bold)
+                }
+                Row(
+                    Modifier.background(Color.White, RoundedCornerShape(14.dp)).padding(horizontal = 11.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    T("OK", 9.sp, Palette.Bg, FontWeight.ExtraBold)
+                    T("立即播", 11.sp, Palette.Bg, FontWeight.SemiBold)
+                }
+            }
         }
         ps.fail?.let { failMsg ->
             val retryReq = remember { FocusRequester() }
@@ -302,7 +338,7 @@ fun PlayerScreen(r: Route.Player) {
                 if (!sheet) { withFrameNanos { }; runCatching { retryReq.requestFocus() } }
             }
             Column(
-                Modifier.align(Alignment.Center).width(480.dp).background(Palette.Panel, RoundedCornerShape(14.dp)).padding(24.dp),
+                Modifier.align(Alignment.Center).width(500.dp).glassSurface(16.dp, GlassTone.PANEL).padding(24.dp),
             ) {
                 T("当前播放源暂时无法播放", 16.sp, Palette.T1, FontWeight.SemiBold)
                 T(failMsg, 11.sp, Palette.T2, lines = 3, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp))
@@ -326,11 +362,14 @@ fun PlayerScreen(r: Route.Player) {
         }
         if (ps.askContinue && ps.fail == null) {
             Column(
-                Modifier.align(Alignment.Center).width(460.dp).background(Palette.Panel, RoundedCornerShape(12.dp)).padding(20.dp),
+                Modifier.align(Alignment.Center).width(460.dp).glassSurface(16.dp, GlassTone.PANEL).padding(22.dp),
             ) {
                 T("还在看吗？", 15.sp, Palette.T1, FontWeight.Bold)
                 T("已经连着自动放了好几集，先停在这里。", 11.sp, Palette.T2, modifier = Modifier.padding(top = 6.dp))
-                T("OK：放下一集  ·  返回：退出", 9.5.sp, Palette.T3, modifier = Modifier.padding(top = 10.dp))
+                Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Hint("OK", "放下一集", 10.sp)
+                    Hint("返回", "退出", 10.sp)
+                }
             }
         }
         if (!ps.playing && ps.status == null && ps.fail == null && ps.posMs > 0) {
@@ -353,6 +392,7 @@ fun PlayerScreen(r: Route.Player) {
                                 when {
                                     ps.fail != null -> ps.retry()
                                     ps.askContinue -> ps.keepWatching()
+                                    showNextPrompt -> ps.playNext()
                                     // 有画面了：OK 一下就暂停 / 继续，同时露出控制栏（焦点在播放键，再按还是暂停 / 继续）
                                     hasPicture || ps.status == null && ps.line != null -> { ps.togglePlay(); controls = true }
                                     else -> controls = true
@@ -473,14 +513,20 @@ private fun ControlButtons(
 ) {
     val nav = LocalNav.current
     Row(Modifier.fillMaxWidth().padding(top = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Focusable({ ps.togglePlay() }, Modifier.focusRequester(playReq), corner = 14.dp, scale = 1.1f, ring = false) { f ->
-            Box(Modifier.size(28.dp).background(if (f) Color.White else Color.Transparent), contentAlignment = Alignment.Center) {
-                if (ps.playing) PauseGlyph(Modifier, 16.dp, if (f) Palette.Bg else Color.White)
+        Focusable({ ps.togglePlay() }, Modifier.focusRequester(playReq), corner = 15.dp, scale = 1.08f, ring = false) { f ->
+            Box(
+                Modifier.size(30.dp).then(if (f) Modifier.background(Color.White) else Modifier.glassSurface(15.dp, GlassTone.CONTROL)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (ps.playing) PauseGlyph(Modifier, 15.dp, if (f) Palette.Bg else Color.White)
                 else Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp), tint = if (f) Palette.Bg else Color.White)
             }
         }
+        // 下一集紧挨播放键：呼出控制栏只需右移一格即可快速切集
+        ps.nextName?.let { n -> if (t.isEpisodic) CtlChip("下一集 · " + ps.nextText(n), emphasized = true) { onNext() } }
         if (t.isEpisodic && ps.episodeCount > 1) CtlChip("选集") { onEpisodes() }
         if (!ps.discovered || ps.set.lines.isNotEmpty()) CtlChip(if (ps.discovered) "线路 ${ps.set.lines.size}" else "线路") { onLines() }
+        Spacer(Modifier.weight(1f))
         CtlChip("倍速 ${"%.2f".format(ps.speed).trimEnd('0').trimEnd('.')}×", lit = ps.speed != 1f) {
             ps.setRate(SPEEDS[(SPEEDS.indexOf(ps.speed) + 1) % SPEEDS.size])
         }
@@ -488,20 +534,27 @@ private fun ControlButtons(
             PlayerPrefs.nightVolume = !PlayerPrefs.nightVolume
             nav.toast(if (PlayerPrefs.nightVolume) "夜间音量已开：压低爆炸声，对白听得清" else "夜间音量已关")
         }
-        Spacer(Modifier.weight(1f))
-        ps.nextName?.let { n -> if (t.isEpisodic) CtlChip("下一集 · " + ps.nextText(n)) { onNext() } }
     }
 }
 
 @Composable
-private fun CtlChip(text: String, lit: Boolean = false, onClick: () -> Unit) {
-    Focusable(onClick, corner = 12.dp, scale = 1.05f, ring = false) { f ->
+private fun CtlChip(text: String, lit: Boolean = false, emphasized: Boolean = false, onClick: () -> Unit) {
+    Focusable(onClick, corner = 15.dp, scale = 1.05f, ring = false) { f ->
+        val surface = when {
+            f -> Modifier.background(Color.White)
+            emphasized -> Modifier.glassSurface(15.dp, GlassTone.LENS)
+            else -> Modifier.glassSurface(15.dp, GlassTone.CONTROL)
+        }
         Row(
-            Modifier.heightIn(min = 24.dp).background(if (f) Color.White else Color.Transparent).padding(horizontal = 9.dp, vertical = 3.dp),
+            Modifier.heightIn(min = 30.dp).then(surface).padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             if (lit) Box(Modifier.size(5.dp).background(Palette.Star, CircleShape))
-            T(text, 11.sp, when { f -> Palette.Bg; lit -> Palette.T1; else -> Palette.T2 }, if (f || lit) FontWeight.SemiBold else FontWeight.Normal)
+            T(
+                text, 11.sp,
+                when { f -> Palette.Bg; emphasized || lit -> Palette.T1; else -> Palette.T2 },
+                if (f || lit || emphasized) FontWeight.SemiBold else FontWeight.Normal,
+            )
         }
     }
 }
@@ -532,7 +585,7 @@ private fun LineSheet(ps: PlaySession, pos: Int, prior: String?, onFocusRow: (St
     }
     Column(
         Modifier.width(340.dp).fillMaxHeight()
-            .background(Color(0xF012151A))
+            .glassDrawer()
             .onKeyEvent { e ->
                 // 左键移不动了就收起面板
                 if (e.key == Key.DirectionLeft && e.type == KeyEventType.KeyDown) {
