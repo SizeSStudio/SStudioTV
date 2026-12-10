@@ -35,18 +35,18 @@ data class EpId(
 object Eps {
     private val QUALITY = Regex(
         // 音轨「AAC.2.0」「DDP5.1」「Atmos」：声道数不去掉会被当成集号后面的字（S01E01 认成「120」）
-        "(?<![a-z0-9])(?:aac[\\s._-]*[1257]\\.[01](?!\\d)|(?:ddp|dd\\+|e?ac-?3|dts(?:-?(?:hd|x|ma))?|truehd|atmos|flac|opus|lpcm)(?:[\\s._-]*[1257]\\.[01](?!\\d))?|\\d{3,4}[pi]|1?[02468]bit|[248]k(?:hdr)?(?:\\d{2,3}(?:fps|帧)?)?|\\d{2,3}(?:fps|帧)|hdr10\\+?|hdr|dolby|uhd|fhd|hd|bd|tc|ts|web-?dl|hevc|[hx]\\.?26[45]|aac)(?![a-z])" +
+        "(?<![a-z0-9])(?:aac[\\s._-]*[1257]\\.[01](?!\\d)|(?:ddp|dd\\+|e?ac-?3|dts(?:-?(?:hd|x|ma))?|truehd|atmos|flac|opus|lpcm)(?:[\\s._-]*[1257]\\.[01](?!\\d))?|\\d{3,4}[pi]|(?:2160|1080|720)(?=[\\s._-]+\\d{1,3}(?!\\d))|1?[02468]bit|[248]k(?:hdr)?(?:\\d{2,3}(?:fps|帧)?)?|\\d{2,3}(?:fps|帧)|hdr10\\+?|hdr|dolby|uhd|fhd|hd|bd|tc|ts|web-?dl|hevc|[hx]\\.?26[45]|aac)(?![a-z])" +
             "|杜比视界|杜比|高清|超清|标清|蓝光|原画|高码率?|低码率?|(?:国语|粤语|英语|普通话|原声|双语)(?:版|中字)?|中英字幕|中文字幕|中字|英字|无删减|未删减|删减版|已完结|完结|大结局|最终[集回话章]?|全集" +
             "|(?<![a-z])(?:end|final)(?![a-z])",
     )
     /**
-     * 网盘线路的分集是文件名：「[536.8MB]01_1080P.mp4【第1季（2022）24集全】」。
-     * 文件大小、扩展名、「24集全 / 全24集」这种整季的信息、括号里单独的年份，都不是这一集的名字；不去掉的话「24集」会被当成集号。
+     * 网盘线路的分集是文件名：「[536.8MB]01_1080P.mp4【第1季（2022）24集全】」「[669MB] K-39全集 01.mp4」。
+     * 文件大小、扩展名、「24集全 / 全24集 / 39全集」这种整季的信息、括号里单独的年份，都不是这一集的名字；不去掉的话「24集 / 39全集」会被当成集号。
      */
     private val FILE_NOISE = Regex(
         "\\d+(?:\\.\\d+)?\\s*[kmgt]i?b(?![a-z])" +
             "|\\.(?:mp4|mkv|ts|m3u8|flv|avi|rmvb|rm|mov|wmv|webm|m4v|mpe?g|iso)(?![a-z0-9])" +
-            "|(?:全|共)\\s*\\d+\\s*[集话話期]|\\d+\\s*[集话話期]\\s*全|更新至\\s*\\d+\\s*[集话話期]?" +
+            "|(?:全|共)\\s*\\d+\\s*[集话話期]|\\d+\\s*[集话話期]\\s*全|\\d+\\s*全\\s*[集话話期]|更新至\\s*\\d+\\s*[集话話期]?" +
             "|[（(\\[【]\\s*(?:19|20)\\d{2}\\s*[)）\\]】]" +
             // 「S01E01.2011.1080p」点号隔开的年份（后面跟着月.日的是日期，不动）
             "|(?<=[a-z0-9]\\.)(?<!(?<![a-z])(?:ep?|episode|vol|no)\\.)(?:19|20)\\d{2}(?=\\.)(?!\\.\\d{1,2}\\.\\d{1,2}(?!\\d))" +
@@ -182,6 +182,11 @@ object Eps {
         var s = RELEASE_GROUP.replace(name, "").lowercase().map { if (it in '０'..'９') '0' + (it - '０') else it }.joinToString("")
         s = stripTitle(s, title.lowercase())
         s = FILE_NOISE.replace(s, " ")
+        repeat(2) { s = EMPTY_BRACKETS.replace(s, " ") }
+        // 中文剧在网盘常把片名缩写成首字母防屏蔽（「[669MB] K-39全集 01.mp4」去噪后剩「k- 01」）
+        if (title.any { it in '\u4e00'..'\u9fff' }) {
+            s = s.replace(Regex("^\\s*[a-z]\\s*-\\s*(?=\\d)"), " ")
+        }
         s = stripEnTitle(s)
         s = EP_SEP.replace(s, "$1")
         s = QUALITY.replace(s, " ")

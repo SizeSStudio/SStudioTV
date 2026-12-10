@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                 if (dev.personal.tv.data.DeviceTier.lowEnd) kotlinx.coroutines.delay(800)
                 SpiderClient.bind(appCtx)
+                runCatching { dev.personal.tv.source.PanLogin.syncInBackground(appCtx) }
             }
         }
         // 只在 debug 包里：adb 广播驱动源调试，批量试站点

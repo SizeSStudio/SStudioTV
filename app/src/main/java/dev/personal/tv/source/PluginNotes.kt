@@ -20,12 +20,17 @@ import androidx.core.content.ContextCompat
 object PluginNotes {
     const val ACTION = "dev.personal.tv.PLUGIN_TOAST"
     private val LOGIN = Regex("登录|登陆|扫码|cookie|token|授权|未登|账号|过期", RegexOption.IGNORE_CASE)
+    /** 明确要求立刻去登录/重新扫码的阻塞提示（排除「Cookie有效」「已登录」等正常提示） */
+    private val BLOCKING_LOGIN = Regex("需使用|请先|未登|去.{0,8}登[录陆]|扫码登[录陆]|已?失效|已?过期|重新登[录陆]|授权失败|未配置.{0,8}(cookie|token)", RegexOption.IGNORE_CASE)
     private const val KEEP = 3 * 24 * 3600_000L
 
     data class Note(val at: Long, val text: String)
 
     /** 最近一条跟登录有关的插件提示 */
     var lastLogin by mutableStateOf<Note?>(null); private set
+    /** 正在解析播放时插件发出的阻塞型「需登录」提示（供 PlaySession 快速中止 25s 死等） */
+    @Volatile var lastBlockingLogin: Note? = null; private set
+    val blockingLoginSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private val shown = HashMap<String, Long>()
     private var sp: SharedPreferences? = null
 
@@ -39,6 +44,7 @@ object PluginNotes {
     }
 
     internal fun isLogin(text: String) = LOGIN.containsMatchIn(text)
+    internal fun isBlockingLogin(text: String) = BLOCKING_LOGIN.containsMatchIn(text)
 
     private fun onToast(raw: String) {
         val t = raw.trim().replace(Regex("\\s+"), " ").take(80)
@@ -49,6 +55,10 @@ object PluginNotes {
         if (login) {
             lastLogin = Note(now, t)
             sp?.edit()?.putLong("at", now)?.putString("text", t)?.apply()
+            if (isBlockingLogin(t)) {
+                lastBlockingLogin = Note(now, t)
+                blockingLoginSeq.incrementAndGet()
+            }
         }
         if (!login && !Lines.resolving) return
         if ((shown[t] ?: 0) > now - 10 * 60_000) return

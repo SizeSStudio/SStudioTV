@@ -90,7 +90,7 @@ fun PansScreen() {
     }
     suspend fun refresh(b: PluginPortal.Base) {
         withContext(Dispatchers.IO) { runCatching { PluginPortal.api(b, "status") } }.getOrNull()
-            ?.takeIf { it.get("code")?.asInt == 0 }?.let { status = it; PanLogin.last = it }
+            ?.takeIf { it.get("code")?.asInt == 0 }?.let { status = it; PanLogin.updateStatus(it) }
     }
     // 进来读一次，之后每 4 秒读一次：手机上输验证码登录的，这边也跟着变
     LaunchedEffect(base) {

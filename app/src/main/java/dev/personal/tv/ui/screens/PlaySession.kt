@@ -839,7 +839,7 @@ class PlaySession(
         val reuse = pre?.takeIf { it.lineKey == l.key && it.epUrl == e.url && System.currentTimeMillis() - it.at < 3 * 3600_000L }
         pre = null
         val info = if (reuse != null) reuse.info else try {
-            withTimeoutOrNull(RESOLVE_S * 1000L) { Lines.yieldTo { resolve(c, l, e) } }
+            resolveWithLoginAbort(c, l, e)
         } catch (x: kotlinx.coroutines.CancellationException) {
             // 换线、换集时旧的这一轮被取消：不是线路的错，别记失败、别接着往下试（实测一串线路 0～1ms「解析失败」）
             throw x
@@ -848,8 +848,12 @@ class PlaySession(
             val root = generateSequence(x) { it.cause }.last()
             // 插件进程里抛的 PluginError 过 binder 后只剩文字
             (x as? dev.personal.tv.source.PluginError ?: root as? dev.personal.tv.source.PluginError)?.message?.let {
-                why = it.take(48) + if (dev.personal.tv.source.PluginPortal.wantsLogin(it)) "（在「设置 → 网盘登录」登录）" else ""
-                if (dev.personal.tv.source.PluginPortal.wantsLogin(it)) loginLine = l
+                val needLogin = dev.personal.tv.source.PluginPortal.wantsLogin(it)
+                why = it.take(48) + if (needLogin) "（在「设置 → 网盘登录」登录）" else ""
+                if (needLogin) {
+                    loginLine = l
+                    Lines.panOf(l.flag)?.let { pan -> dev.personal.tv.source.PanLogin.markLocked(pan) }
+                }
             }
             null
         }
@@ -899,17 +903,57 @@ class PlaySession(
         sel = null
         lineCfgUrl = c.url
         set.failed.remove(l.key)
+        // 网盘线路真出画面后永久记住该网盘已登录，下次打开直接置顶（玩偶夸克不再被误判未登录）
+        Lines.panOf(l.flag)?.let { pan -> dev.personal.tv.source.PanLogin.markUnlocked(pan) }
         Log.i(TAG, "✓ ${l.key} 第 $ep 集「$epName」 ${System.currentTimeMillis() - t0}ms ${android.net.Uri.parse(selected.url).host.orEmpty()}")
         save()
         return true
     }
 
+    /**
+     * 解析线路地址：若插件在解析期间发出了阻塞型「需扫码登录」提示（如玩偶未登 UC 会在 :spider 里干等扫码 25 秒），
+     * 给 1.2s 宽限期仍未返回则立即中止并抛出 PluginError，让播放器 1.5s 内秒切到已登录的夸克线路，不再白等 25–50 秒。
+     */
+    private suspend fun resolveWithLoginAbort(c: TvConfig, l: PlayLine, e: Episode): PlayInfo? =
+        withTimeoutOrNull(RESOLVE_S * 1000L) {
+            Lines.yieldTo {
+                val pan = Lines.panOf(l.flag)
+                if (pan == null) {
+                    resolve(c, l, e)
+                } else {
+                    val seqBefore = dev.personal.tv.source.PluginNotes.blockingLoginSeq.get()
+                    // 必须跑在独立的 bgIoScope 上：插件的 Binder 调用不可中断，放进 supervisorScope 会死等子协程结束（25s）
+                    val work = dev.personal.tv.source.bgIoScope.async { resolve(c, l, e) }
+                    try {
+                        var abortedMsg: String? = null
+                        while (work.isActive) {
+                            if (withTimeoutOrNull(250) { work.join() } != null) break
+                            if (dev.personal.tv.source.PluginNotes.blockingLoginSeq.get() > seqBefore) {
+                                // 宽限 1.2s：如果插件紧接着给出了地址就照常播，否则就是卡在扫码弹窗里了
+                                if (withTimeoutOrNull(1_200) { work.join() } != null) break
+                                abortedMsg = dev.personal.tv.source.PluginNotes.lastBlockingLogin?.text ?: "请先登录${pan}网盘"
+                                break
+                            }
+                        }
+                        if (abortedMsg != null) throw dev.personal.tv.source.PluginError(abortedMsg)
+                        work.await()
+                    } finally {
+                        work.cancel()
+                    }
+                }
+            }
+        }
+
     private suspend fun prepareStream(info: PlayInfo, startMs: Long): Boolean {
         val fmt = info.format ?: withContext(Dispatchers.IO) { formatOf(info) }
         info.format = fmt
         curHeaders = info.headers
-        // 边放边存进磁盘缓存：预缓存下好的部分直接从缓存读
-        val ds = MediaCache.factory(info.headers, MediaCache.play, meter)
+        // 127.0.0.1 本地代理流（玩偶夸克原画 4K 多线程代理等）直接走内存缓冲直连，不落 SimpleCache 避免闪存写满/拖动异常
+        val ds = if (isLocalProxy(info.url)) {
+            MediaCache.upstream(info.headers, meter)
+        } else {
+            MediaCache.factory(info.headers, MediaCache.play, meter)
+        }
         val item = MediaItem.Builder().setUri(info.url).apply {
             when (fmt) {
                 "dash" -> setMimeType(MimeTypes.APPLICATION_MPD)
@@ -1028,6 +1072,8 @@ class PlaySession(
             }
         }
         // 2. 下一集（同一条线路里有的才下）
+        // 网盘线路（夸克/UC/115/百度）按账号严格限并发连接，后台下整集 4K 会与当前播放抢带宽并触发限速，直接跳过
+        if (Lines.panOf(l.flag) != null) { prefetchText = null; return }
         val n = nextName ?: run { prefetchText = null; return }
         val i = Eps.indexOf(l.episodes, n, t.name).takeIf { it >= 0 } ?: run { prefetchText = null; return }
         val e = l.episodes[i]
@@ -1253,12 +1299,32 @@ class PlaySession(
             }
         }
 
+        /** 是否为本机 :spider 本地代理地址（如玩偶夸克 127.0.0.1:9978/proxy?do=quark...） */
+        internal fun isLocalProxy(url: String): Boolean {
+            val u = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return false
+            val host = u.host?.lowercase().orEmpty()
+            val path = u.path.orEmpty()
+            return (host == "127.0.0.1" || host == "localhost") && (path == "/proxy" || path.endsWith("/proxy"))
+        }
+
+        private val PAN_DIRECT_HOSTS = listOf(
+            "pds.quark.cn", ".quark.cn", "drive.uc.cn", ".uc.cn",
+            "aliyundrive.net", "alipan.com", "baidupcs.com", "115.com", "115cdn.net",
+        )
+
+        internal fun isPanDirectUrl(url: String): Boolean {
+            val host = runCatching { java.net.URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
+            return host.isNotEmpty() && PAN_DIRECT_HOSTS.any { host == it.removePrefix(".") || host.endsWith(it) }
+        }
+
         /** 地址没扩展名时探一下响应头和开头几个字节，识别 HLS/DASH 及误返回的 HTML/错误页 */
         fun formatOf(p: PlayInfo): String? {
             val u = p.url.lowercase()
-            if (".m3u8" in u) return "hls"
-            if (".mpd" in u) return "dash"
-            if (Regex("\\.(mp4|mkv|flv|avi|mov|webm)(\\?|#|$)").containsMatchIn(u)) return null
+            if (".m3u8" in u || "type=m3u8" in u || "format=hls" in u) return "hls"
+            if (".mpd" in u || "type=mpd" in u) return "dash"
+            if (Regex("\\.(mp4|mkv|flv|avi|mov|webm|ts|m2ts)(\\?|#|$)").containsMatchIn(u)) return null
+            // 本机多线程代理与网盘直链禁止发一次性 2KB Range 试探：避免触发代理二次拉流、夸克 429 限速或 416 误判，直接交给 ExoPlayer 一次嗅探解码
+            if (isLocalProxy(p.url) || isPanDirectUrl(p.url)) return null
             return runCatching {
                 val req = Request.Builder().url(p.url).header("Range", "bytes=0-2047")
                 p.headers.forEach { (k, v) -> req.header(k, v) }

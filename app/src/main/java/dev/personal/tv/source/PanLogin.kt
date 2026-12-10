@@ -51,8 +51,70 @@ object PanLogin {
         Pan("bili", "哔哩哔哩", "bili", "clearBiliCookie", "bili", "用哔哩哔哩 App 扫码；B 站线路登录后清晰度更高", "biliCookie", "biliLoginText"),
     )
 
-    /** 最近一次读到的状态（设置页显示「已登录：夸克、百度」用），进网盘登录页时刷新 */
+    /** 最近一次读到的状态（设置页显示「已登录：夸克、百度」用），进网盘登录页或后台静默同步时刷新 */
     var last by mutableStateOf<JsonObject?>(null)
+
+    private var sp: android.content.SharedPreferences? = null
+    /** 经真实播放成功验证过的网盘（如「夸克」），跨重启持久化，解决饭太硬等无配置中心状态接口时误把已登夸克标成未登录 */
+    private val unlocked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /** 本次或历史明确收到「需扫码登录/失效」报错的网盘（如「UC」），同片切线直接跳过不白等 */
+    private val locked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun init(ctx: android.content.Context) {
+        val p = ctx.applicationContext.getSharedPreferences("pan_login", android.content.Context.MODE_PRIVATE)
+        sp = p
+        unlocked.clear()
+        locked.clear()
+        p.getStringSet("unlocked", emptySet())?.let { unlocked.addAll(it) }
+        p.getStringSet("locked", emptySet())?.let { locked.addAll(it) }
+    }
+
+    fun markUnlocked(pan: String) {
+        if (pan.isBlank()) return
+        locked.remove(pan)
+        if (unlocked.add(pan)) persist()
+    }
+
+    fun markLocked(pan: String) {
+        if (pan.isBlank()) return
+        unlocked.remove(pan)
+        if (locked.add(pan)) persist()
+    }
+
+    fun isConfirmedUnlocked(pan: String): Boolean = pan in unlocked
+    fun isConfirmedLocked(pan: String): Boolean = pan in locked
+
+    /** 仅用于测试重置 */
+    internal fun resetForTest() {
+        last = null
+        unlocked.clear()
+        locked.clear()
+    }
+
+    private fun persist() {
+        sp?.edit()
+            ?.putStringSet("unlocked", HashSet(unlocked))
+            ?.putStringSet("locked", HashSet(locked))
+            ?.apply()
+    }
+
+    fun updateStatus(st: JsonObject) {
+        last = st
+        val on = loggedIn(st).toSet()
+        for (p in all) {
+            val short = p.name.substringBefore(" ·").removeSuffix("网盘").removeSuffix("云盘")
+            if (on.any { short in it }) markUnlocked(short) else markLocked(short)
+        }
+    }
+
+    /** 后台静默同步一次配置中心网盘状态（仅当当前片源有 /proxy?do=pan 接口时有效，不打扰 UI） */
+    suspend fun syncInBackground(ctx: android.content.Context) {
+        if (Sources.empty) return
+        val b = PluginPortal.base(ctx).getOrNull() ?: return
+        val st = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { PluginPortal.api(b, "status") } }
+            .getOrNull()?.takeIf { it.get("code")?.asInt == 0 } ?: return
+        updateStatus(st)
+    }
 
     /** 已登录的网盘名字（UC 两种算一个） */
     fun loggedIn(s: JsonObject? = last): List<String> =

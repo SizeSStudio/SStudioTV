@@ -228,8 +228,9 @@ object Lines {
         return set.lines.sortedWith(
             compareByDescending<PlayLine> { pinned && it.key == prefer && it.key !in set.failed }
                 .thenBy { it.key in set.failed }
-                // 网盘线路（夸克原画、百度…）没登录那家网盘时播不了，插件还常常卡到超时：排到能直接播的后面
-                .thenBy { panLocked(it.flag) }
+                // 网盘线路（夸克/夸父、UC/优汐、百度…）确认未登录时排到能直接播的后面；
+                // 已登录或用户手动设为「优先」站点的网盘线路不被误降权
+                .thenBy { panLocked(it.flag, it.siteKey) }
                 // 从站点里点开的：那个站点自己的线路最可靠（按片名配到的别的站可能是同名的另一部）
                 .thenByDescending { it.siteKey == origin }
                 .thenBy { Prefs.rank(it.siteKey) ?: Int.MAX_VALUE }
@@ -237,6 +238,8 @@ object Lines {
                 .thenByDescending { it.key in set.sure }
                 .thenByDescending { it.key == prefer }
                 .thenBy { if (it.direct) 0 else if (it.flag in vipFlags) 2 else 1 }
+                // 同站点/同类型线路优先选原画/4K（如 夸父原 > 夸父智）
+                .thenByDescending { quality(it) }
                 .thenByDescending { it.episodes.size },
         )
     }
@@ -263,16 +266,37 @@ object Lines {
         return if (l.good + l.fresh >= b.good + b.fresh && l.value >= b.value - maxOf(10, b.value / 8)) last.first else best.first
     }
 
-    /** 线路名里的网盘关键词 → 网盘登录里的名字 */
+    /** 线路名里的网盘关键词（含玩偶/饭太硬常用谐音代号：夸父=夸克、优汐=UC、百渡=百度、阿狸=阿里、天意=天翼）→ 统一网盘名 */
     private val PANS = listOf(
-        "夸克" to "夸克", "quark" to "夸克", "百度" to "百度", "baidu" to "百度", "UC" to "UC", "阿里" to "阿里",
-        "115" to "115", "天翼" to "天翼", "189" to "天翼", "迅雷" to "迅雷", "123" to "123", "移动" to "移动", "139" to "移动", "光鸭" to "光鸭",
+        "夸克" to "夸克", "夸父" to "夸克", "quark" to "夸克",
+        "百度" to "百度", "百渡" to "百度", "度盘" to "百度", "baidu" to "百度",
+        "UC" to "UC", "优汐" to "UC",
+        "阿里" to "阿里", "阿狸" to "阿里", "小雅" to "阿里",
+        "115" to "115",
+        "天翼" to "天翼", "天意" to "天翼", "189" to "天翼",
+        "迅雷" to "迅雷", "雷盘" to "迅雷",
+        "123" to "123",
+        "移动" to "移动", "139" to "移动",
+        "光鸭" to "光鸭",
     )
 
-    /** 是网盘线路、而且没看到那家网盘已登录（登录状态只在进过「网盘登录」后知道；不知道就按没登录算） */
-    fun panLocked(flag: String): Boolean {
-        val pan = PANS.firstOrNull { flag.contains(it.first, ignoreCase = it.first.length > 3) }?.second ?: return false
-        return PanLogin.loggedIn().none { pan in it }
+    /** 识别线路属于哪家网盘（不是网盘线路返回 null） */
+    fun panOf(flag: String): String? =
+        PANS.firstOrNull { flag.contains(it.first, ignoreCase = it.first.length > 3) }?.second
+
+    /**
+     * 该网盘线路是否应按「未登录」降权：
+     * 1. 若有实时配置中心状态（PanLogin.last），以它为准；
+     * 2. 否则看持久化的真实播放/报错记录：成功播过 = 未锁，明确报过需登录 = 锁定；
+     * 3. 均未知时（如饭太硬无状态接口且尚未试播），若站点已被用户手动设为「优先」则不误锁，否则默认排在直链后面。
+     */
+    fun panLocked(flag: String, siteKey: String? = null): Boolean {
+        val pan = panOf(flag) ?: return false
+        val live = PanLogin.last
+        if (live != null) return PanLogin.loggedIn(live).none { pan in it }
+        if (PanLogin.isConfirmedLocked(pan)) return true
+        if (PanLogin.isConfirmedUnlocked(pan)) return false
+        return siteKey == null || Prefs.rank(siteKey) == null
     }
 
     /** 手动选的「选集按哪条线路显示」：片子 id → 线路 key。只在这次打开 App 里有效 */
@@ -470,14 +494,14 @@ object Lines {
         return sures.none { v -> sample.any { e -> Eps.indexOf(v.episodes, e.name, t.name) >= 0 } }
     }
 
-    private fun baseLines(set: LineSet) = set.lines.filter { !it.siteKey.startsWith("x:") && !panLocked(it.flag) && it.key !in set.failed }
+    private fun baseLines(set: LineSet) = set.lines.filter { !it.siteKey.startsWith("x:") && !panLocked(it.flag, it.siteKey) && it.key !in set.failed }
 
     /** 线路有几集：按序号的数「第 n 集」（夹着的花絮不算）；综艺、按名字分集的（纪录片「永不落幕的青春秀场」这种）数条数 */
     private fun epCount(l: PlayLine, t: Title) =
         if (t.isVariety || !Eps.numeric(l.episodes, t.name, t.isVariety)) l.episodes.size else l.episodes.count { Eps.isNumber(it.name, t.name) }
 
     private val LOW_Q = Regex("HDTC|HDTS|抢先|枪版|(?<![A-Za-z])(TC|TS|CAM)(?![A-Za-z])", RegexOption.IGNORE_CASE)
-    private val Q4K = Regex("4K|2160|蓝光|原画|杜比|HDR", RegexOption.IGNORE_CASE)
+    private val Q4K = Regex("4K|2160|蓝光|原画|夸父原|优汐原|夸克原|杜比|HDR", RegexOption.IGNORE_CASE)
     private val Q1080 = Regex("1080|超清|FHD|(?<![A-Za-z])BD(?![A-Za-z])", RegexOption.IGNORE_CASE)
 
     /** 画质（看线路名、备注、片名里的标记）：0 抢先/枪版，1 普通，2 1080，3 4K/蓝光 */
@@ -559,8 +583,9 @@ object Lines {
         val built = withContext(Dispatchers.Default) {
             checked.flatMap { (v, sure) ->
                 v.flags.filter { f ->
-                    // 电影只要一集的来源；剧集的来源只有一集多半是预告
-                    f.episodes.isNotEmpty() && !(!t.isEpisodic && f.episodes.size > 3) &&
+                    // 电影普通源只要 ≤3 集（防误配成整部剧），但网盘分享目录常含 4K/HDR/国粤语等多版本文件，放宽到 ≤12
+                    val maxMovieFiles = if (panOf(f.name) != null) 12 else 3
+                    f.episodes.isNotEmpty() && !(!t.isEpisodic && f.episodes.size > maxMovieFiles) &&
                         !(t.isEpisodic && f.episodes.size == 1 && (t.totalEps > 1 || t.airedEps > 1))
                 }.map { f ->
                     val line = PlayLine(s.key, s.name, f.name, v.name, v.remarks, Eps.ascending(Eps.trimCommon(f.episodes), t.name), v.id)

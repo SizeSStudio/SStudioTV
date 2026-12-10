@@ -27,7 +27,7 @@ Core TVBox / YingShiCang source subsystem for `tvbox-ui`. This package loads and
 ### Matching, Episode Parsing, Multi-Source Search & Cold Resume
 - `[Match.kt:Match]`: Title/season/year/region matcher (`Key`, `norm`, `key`, `query`, `same`, `check`, internal `regions`).
 - `[Eps.kt:EpId]` (`plain`, `extra`, `mmdd`) and `[Eps.kt:Eps]`: Episode parser, matcher, sorter, formatter, and consensus scorer (`EXTRA`, `ALT`, `GROUPS`, `group`, `stripTitle`, `validMd`, `parse`, `key`, `named`, `isNumber`, `number`, `numeric`, `dated`, `indexOfNumber`, `indexOf`, `same`, `nextIndex`, `nextAfter`, `mainCount`, `trimCommon`, `clean`, `label`, `fullLabel`, `text`, `ascending`, `coarse`, `Score`, `LineInfo`, `score`, `scoreInfo`).
-- `[Lines.kt:PlayLine]` (`key`, `direct`, `DIRECT`), `[Lines.kt:LineSet]`, internal `[Lines.kt:bgIoScope]` (dedicated 16-thread daemon pool), internal `[Lines.kt:SiteBreaker]`, and `[Lines.kt:Lines]`: Multi-source line search and ranking coordinator (`get`, `count`, `clear`, `online`, `resolving`, `yieldTo`, `adopt`, `find`, `ordered`, `ref`, `panLocked`, `chosen`, `choose`, `versions`, internal `stranger`, `quality`, `needMore`, `worth`).
+- `[Lines.kt:PlayLine]` (`key`, `direct`, `DIRECT`), `[Lines.kt:LineSet]`, internal `[Lines.kt:bgIoScope]` (dedicated 16-thread daemon pool), internal `[Lines.kt:SiteBreaker]`, and `[Lines.kt:Lines]`: Multi-source line search and ranking coordinator (`get`, `count`, `clear`, `online`, `resolving`, `yieldTo`, `adopt`, `find`, `ordered`, `ref`, `panOf`, `panLocked`, `chosen`, `choose`, `versions`, internal `stranger`, `quality`, `needMore`, `worth`).
 - `[SourceSearch.kt:SourceSearch]`: Cross-site catalog search and direct site-browse title builder (`PREFIX`, `Origin`, `search`, `origin`, `siteLabel`, `siteTitle`, `enrich`, internal `hit`).
 - `[ColdResume.kt:ColdResume]`: Pure Android-free cold-resume validation and episode-index resolver (`configId`, `safeId`, `refFor`, `usable`, `buildLine`, `sameEpisode`, `startMs`, `indexIn`).
 
@@ -38,8 +38,8 @@ Core TVBox / YingShiCang source subsystem for `tvbox-ui`. This package loads and
 
 ### Plugin Portal, Cloud Drive Login, Diagnostics & Updates
 - `[PluginPortal.kt:PluginPortal]`: Local/LAN plugin config-center client (`State`, `Base`, `Settings`, `base`, `settings`, `api`, `pageUrl`, `wantsLogin`).
-- `[PanLogin.kt:PanLogin]`: Cloud-drive & Bilibili login catalog and status interpreter (`Pan`, `all`, `last`, `loggedIn`).
-- `[PluginNotes.kt:PluginNotes]`: Muted plugin toast receiver and login-alert filter (`ACTION`, `Note`, `lastLogin`, `init`, `loginHint`, `clearLogin`, internal `isLogin`).
+- `[PanLogin.kt:PanLogin]`: Cloud-drive & Bilibili login catalog, persisted verified unlock/lock memory, and status interpreter (`Pan`, `all`, `last`, `init`, `markUnlocked`, `markLocked`, `isConfirmedUnlocked`, `isConfirmedLocked`, `updateStatus`, `syncInBackground`, `loggedIn`).
+- `[PluginNotes.kt:PluginNotes]`: Muted plugin toast receiver, login-alert filter, and blocking-login fast-abort signal (`ACTION`, `Note`, `lastLogin`, `lastBlockingLogin`, `blockingLoginSeq`, `init`, `loginHint`, `clearLogin`, internal `isLogin`, `isBlockingLogin`).
 - `[Lab.kt:Lab]` and extensions `[Lab.kt:scan]`, `[Lab.kt:dump]`: Source debugging workbench (`presets`, `keywords`, `config`, `configName`, `site`, `results`, `vod`, `flagIdx`, `busy`, `log`, `playRequest`, `loadConfig`, `query`, `open`, `resolve`, `probe`, `parseTest`, `auto`).
 - `[Updater.kt:Updater]`: GitHub Release checker, mirrored APK downloader, signature verifier, and installer launcher (`St`, `state`, `latest`, `progress`, `note`, `qr`, `current`, `init`, `status`, `act`, `check`, `onResume`, internal `newer`).
 

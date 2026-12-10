@@ -62,4 +62,50 @@ class PlaybackStabilityTest {
         assertTrue(SpiderClient.isRetryableOnDead("search"))
         assertFalse(SpiderClient.isRetryableOnDead("action"))
     }
+
+    @Test fun woggQuarkCodenamesOrderingAndEpisodeParsing() {
+        // 1. 玩偶/饭太硬网盘谐音识别
+        assertEquals("夸克", Lines.panOf("夸父原2"))
+        assertEquals("夸克", Lines.panOf("夸父智3"))
+        assertEquals("UC", Lines.panOf("优汐智1"))
+        assertEquals("UC", Lines.panOf("优汐无限1"))
+        assertEquals("百度", Lines.panOf("百渡4K"))
+        assertNull(Lines.panOf("线路P1"))
+
+        // 2. 玩偶实机抓到的剧集名：2160 01 与 K-39全集 01 必须正确认出第 1 集（不能当成第 2160 / 第 39 集）
+        assertEquals(1, Eps.number("2160 01", "狂飙"))
+        assertEquals(12, Eps.number("2160 12.mkv", "狂飙"))
+        assertEquals(1, Eps.number("[669.57MB] K-39全集 01.mp4", "狂飙"))
+        assertEquals(39, Eps.number("[669.57MB] K-39全集 39.mp4", "狂飙"))
+
+        // 3. 夸父原画优先于夸父转码，已解锁夸克优先于已锁定优汐
+        PanLogin.resetForTest()
+        PanLogin.markUnlocked("夸克")
+        PanLogin.markLocked("UC")
+        assertFalse(Lines.panLocked("夸父原2"))
+        assertTrue(Lines.panLocked("优汐智1"))
+        val set = LineSet("t1", "狂飙")
+        val eps = listOf(Episode("第01集", "u1"), Episode("第02集", "u2"))
+        set.lines.addAll(
+            listOf(
+                PlayLine("wogg", "玩偶哥哥", "优汐智1", "狂飙", "", eps),
+                PlayLine("wogg", "玩偶哥哥", "夸父智2", "狂飙", "", eps),
+                PlayLine("wogg", "玩偶哥哥", "夸父原2", "狂飙", "", eps),
+            ),
+        )
+        val ord = Lines.ordered(set, null, emptyList())
+        assertEquals(listOf("夸父原2", "夸父智2", "优汐智1"), ord.map { it.flag })
+        PanLogin.resetForTest()
+
+        // 4. 插件阻塞型扫码提示识别（排除正向有效提示）
+        assertTrue(PluginNotes.isBlockingLogin("网盘源需使用UC浏览器APP扫码登录（扫了无反应的到设置里改下Doh或DNS）"))
+        assertTrue(PluginNotes.isBlockingLogin("夸克Cookie已失效，请重新登录"))
+        assertFalse(PluginNotes.isBlockingLogin("夸克Cookie有效"))
+
+        // 5. 本地代理与夸克直链跳过 formatOf 探测
+        assertTrue(PlaySession.isLocalProxy("http://127.0.0.1:9978/proxy?do=quark&id=123"))
+        assertTrue(PlaySession.isPanDirectUrl("https://dl-pc-zb-cf.pds.quark.cn/download?fid=abc"))
+        assertNull(PlaySession.formatOf(PlayInfo("http://127.0.0.1:9978/proxy?do=quark&id=123", emptyMap(), false, false)))
+        assertEquals("hls", PlaySession.formatOf(PlayInfo("http://127.0.0.1:9978/proxy?do=quark&type=m3u8", emptyMap(), false, false)))
+    }
 }

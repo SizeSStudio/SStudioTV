@@ -13,6 +13,8 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -120,6 +122,7 @@ private val SPEEDS = listOf(1f, 1.25f, 1.5f, 2f, 0.75f)
  * - 播放中控制栏 5 秒无操作自动收起；返回键逐层收起（暂停时按返回可收起控制栏看清画面），最后退出播放。
  */
 @OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlayerScreen(r: Route.Player) {
     val nav = LocalNav.current
@@ -338,11 +341,15 @@ fun PlayerScreen(r: Route.Player) {
                 if (!sheet) { withFrameNanos { }; runCatching { retryReq.requestFocus() } }
             }
             Column(
-                Modifier.align(Alignment.Center).width(500.dp).glassSurface(16.dp, GlassTone.PANEL).padding(24.dp),
+                Modifier.align(Alignment.Center).width(540.dp).glassSurface(16.dp, GlassTone.PANEL).padding(24.dp),
             ) {
                 T("当前播放源暂时无法播放", 16.sp, Palette.T1, FontWeight.SemiBold)
                 T(failMsg, 11.sp, Palette.T2, lines = 3, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp))
-                Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(
+                    Modifier.padding(top = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     PillButton({ ps.retry() }, Modifier.focusRequester(retryReq), height = 34.dp, primary = true) { fg ->
                         T("重试播放", 12.sp, fg, FontWeight.SemiBold)
                     }
@@ -420,7 +427,7 @@ fun PlayerScreen(r: Route.Player) {
                 .focusable(),
         )
 
-        AnimatedVisibility(!idle && !sheet, enter = fadeIn(tween(200)), exit = fadeOut(tween(300))) {
+        AnimatedVisibility(!idle && !sheet && ps.fail == null, enter = fadeIn(tween(200)), exit = fadeOut(tween(300))) {
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize().drawWithCache {
                     val scrim = Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.55f), 0.22f to Color.Transparent, 0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.8f))
