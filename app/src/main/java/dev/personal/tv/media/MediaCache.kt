@@ -3,6 +3,7 @@ package dev.personal.tv.media
 import android.content.Context
 import android.net.ConnectivityManager
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.PriorityTaskManager
 import androidx.media3.common.util.UnstableApi
@@ -13,6 +14,9 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.LoadControl
+import dev.personal.tv.data.DeviceTier
 import dev.personal.tv.source.Net
 import java.io.File
 
@@ -74,9 +78,31 @@ object MediaCache {
 
     const val UA = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Safari/537.36"
 
+    /** 媒体播放统一 AudioAttributes（配合 handleAudioFocus=true，语音助手/来电时自动让出焦点） */
+    val audioAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+        .build()
+
+    /**
+     * 按设备档位调优的缓冲控制：
+     * - 起播 1.5s、卡顿恢复 2.5s（较默认 2.5s/5s 显著减少首帧和卡顿等待）；
+     * - 明确限制缓冲内存上限（低配 24MB / 常规 48MB），避免 4K 高码率流把老电视盒子的内存打爆 OOM。
+     */
+    fun loadControl(lowEnd: Boolean = DeviceTier.lowEnd): LoadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(
+            if (lowEnd) 15_000 else 25_000,
+            if (lowEnd) 35_000 else 60_000,
+            1_500,
+            2_500,
+        )
+        .setTargetBufferBytes(if (lowEnd) 24 * 1024 * 1024 else 48 * 1024 * 1024)
+        .setPrioritizeTimeOverSizeThresholds(false)
+        .build()
+
     fun upstream(headers: Map<String, String>, meter: TransferListener? = null): OkHttpDataSource.Factory {
         val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
-        return OkHttpDataSource.Factory(Net.client).apply { meter?.let { setTransferListener(it) } }
+        return OkHttpDataSource.Factory(Net.mediaClient).apply { meter?.let { setTransferListener(it) } }
             .setUserAgent(ua ?: UA)
             .setDefaultRequestProperties(headers.filterKeys { !it.equals("User-Agent", true) })
     }

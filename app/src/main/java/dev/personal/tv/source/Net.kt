@@ -10,10 +10,24 @@ import java.util.concurrent.TimeUnit
 object Net {
     const val UA = "okhttp/4.12.0"
 
-    /** 主业务网络池（豆瓣、图片、更新、播放器），不让几十个慢采集站把它堵死 */
+    /** 主业务网络池（豆瓣、图片、更新），不让慢采集站或大流量视频分片把它堵死 */
     val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
+    /** 视频播放与预缓存独立网络池：独立 Dispatcher/连接池 + 断线重连，不与豆瓣/海报/投屏抢连接 */
+    val mediaClient: OkHttpClient = OkHttpClient.Builder()
+        .dispatcher(Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 8
+        })
+        .connectionPool(ConnectionPool(16, 3, TimeUnit.MINUTES))
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()

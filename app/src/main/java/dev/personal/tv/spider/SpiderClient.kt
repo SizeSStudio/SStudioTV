@@ -153,13 +153,32 @@ object SpiderClient {
         return host ?: error("插件进程没起来")
     }
 
+    /** 读/解析类方法在遇到 :spider 刚被系统回收或自愈重启时，自动重连并透明重试一次 */
+    internal fun isRetryableOnDead(method: String): Boolean = method != "action"
+
     fun call(jar: String, md5: String?, key: String, api: String, ext: String, method: String, vararg args: String): String {
+        val argList = args.toList()
         val r: String? = try {
-            host().call(jar, md5.orEmpty(), key, api, ext, method, args.toList())
+            host().call(jar, md5.orEmpty(), key, api, ext, method, argList)
         } catch (e: DeadObjectException) {
             markDisconnected()
-            scheduleRebind(delayMs = 200L, reportDeath = false)
-            error("插件进程退出了（插件崩溃或自行结束）")
+            if (isRetryableOnDead(method)) {
+                Log.w(TAG, "$key.$method 遇到插件进程断开，正在自动重连并重试一次")
+                rebind(force = true)
+                try {
+                    host().call(jar, md5.orEmpty(), key, api, ext, method, argList)
+                } catch (e2: DeadObjectException) {
+                    markDisconnected()
+                    scheduleRebind(delayMs = 200L, reportDeath = false)
+                    error("插件进程退出了（插件崩溃或自行结束）")
+                } catch (e2: RemoteException) {
+                    Log.w(TAG, "IPC 重试失败 $key.$method", e2)
+                    error("插件通信失败：${e2.javaClass.simpleName}")
+                }
+            } else {
+                scheduleRebind(delayMs = 200L, reportDeath = false)
+                error("插件进程退出了（插件崩溃或自行结束）")
+            }
         } catch (e: RemoteException) {
             Log.w(TAG, "IPC 失败 $key.$method", e)
             error("插件通信失败：${e.javaClass.simpleName}")

@@ -16,6 +16,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.common.C
 import androidx.media3.common.PriorityTaskManager
@@ -88,7 +89,10 @@ class PlaySession(
         val skip = failedDecoder
         if (skip == null) all else all.filterNot { it.name == skip }.ifEmpty { all }
     }
-    val player: ExoPlayer = ExoPlayer.Builder(ctx, AudioFx.renderers(ctx, selector)).setHandleAudioBecomingNoisy(true)
+    val player: ExoPlayer = ExoPlayer.Builder(ctx, AudioFx.renderers(ctx, selector))
+        .setLoadControl(MediaCache.loadControl())
+        .setAudioAttributes(MediaCache.audioAttributes, true)
+        .setHandleAudioBecomingNoisy(true)
         .build()
     /**
      * 这部片的线路。线路搜索是懒的：冷启动续播命中、或者界面指定了线路能播的时候不搜（见 [discover]）；
@@ -171,6 +175,8 @@ class PlaySession(
     private var rendered = false
     private var ready: CompletableDeferred<Boolean>? = null
     private var startupVideoError = false
+    /** 最近一次播到一半触发同线路自愈的时间（45 秒内最多自愈一次，避免死循环） */
+    private var lastSameLineRetryAt = 0L
     private val tried = HashSet<String>()
     private var bufferingSince = 0L
     /** 当前线路是用户手动选的 */
@@ -258,6 +264,37 @@ class PlaySession(
                 }
                 // 断网不是线路的错：别把好线路一条条记成失败，等网络好了按 OK 重试
                 if (!Lines.online(ctx)) { player.stop(); status = null; fail = "网络断了。网络好了按 OK 重试"; return }
+                // 播到一半遇到瞬断或 30 分钟签名过期（403/410）：先在原线路自愈一次，避免直接丢掉好线路切到差源
+                val curLine = line
+                val nowMs = System.currentTimeMillis()
+                if (phase == Phase.PLAY && rendered && curLine != null && curLine.siteKey != LOCAL &&
+                    nowMs - lastSameLineRetryAt >= SAME_LINE_RETRY_COOLDOWN_MS
+                ) {
+                    val httpCode = generateSequence<Throwable>(e) { it.cause }
+                        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                        .firstOrNull()?.responseCode
+                    when (classifyRecovery(e.errorCode, httpCode)) {
+                        RecoveryAction.RE_RESOLVE -> {
+                            lastSameLineRetryAt = nowMs
+                            val pos = here()
+                            Log.i(TAG, "同线路刷新过期链接 ${curLine.key} (http=$httpCode) @ ${pos / 1000}s")
+                            notice = "链接过期，正在刷新当前线路…"
+                            tried.remove(curLine.key)
+                            start(ep, pos, curLine.key, first = curLine)
+                            return
+                        }
+                        RecoveryAction.RETRY_IN_PLACE -> {
+                            lastSameLineRetryAt = nowMs
+                            val pos = here()
+                            Log.i(TAG, "同线路瞬断重试 ${curLine.key} (${e.errorCodeName}) @ ${pos / 1000}s")
+                            player.seekTo(pos)
+                            player.prepare()
+                            player.playWhenReady = !hidden
+                            return
+                        }
+                        RecoveryAction.FAILOVER -> {}
+                    }
+                }
                 failover("播放出错（${e.errorCodeName}）")
             }
         })
@@ -323,6 +360,9 @@ class PlaySession(
     private fun start(ep: Int, startMs: Long, prefer: String?, only: PlayLine? = null, first: PlayLine? = null) {
         job?.cancel()
         stopPrefetch()
+        // 同步结束旧的起播等待，避免快速切集/换线时旧回调竞态污染新会话
+        ready?.complete(false)
+        ready = null
         // 先停掉旧流，避免找线路期间旧视频继续播、触发 onEnded/onPlayerError 或回写旧进度覆盖新剧集
         if (player.playbackState != Player.STATE_IDLE) {
             player.stop()
@@ -999,6 +1039,11 @@ class PlaySession(
         if (fmt == "html" || fmt == "bad") { prefetchText = null; return }
         info.format = fmt
         pre = Pre(l.key, e.url, info, System.currentTimeMillis())
+        // 低配老盒子只预解析下一集地址（切集免解析秒开），不在解码期间并发整集写闪存避免 I/O 卡顿
+        if (dev.personal.tv.data.DeviceTier.lowEnd) {
+            prefetchText = "下一集已就绪"
+            return
+        }
         val nf = MediaCache.factory(info.headers, MediaCache.play, background = true)
         val item = MediaItem.Builder().setUri(info.url).apply {
             when (fmt) {
@@ -1141,6 +1186,23 @@ class PlaySession(
         const val STALL_S = 20
         /** 冷启动取上次那个站点的详情最多等几秒 */
         const val COLD_S = 8
+        /** 同线路自愈冷却（毫秒），避免同一条死线反复原地重试 */
+        const val SAME_LINE_RETRY_COOLDOWN_MS = 45_000L
+
+        internal enum class RecoveryAction { RE_RESOLVE, RETRY_IN_PLACE, FAILOVER }
+
+        /** 播到一半出错时的恢复策略：401/403/410 过期签名原地重解析，网络瞬断原地重连，解码等硬错误直接换线 */
+        internal fun classifyRecovery(errorCode: Int, httpStatus: Int?): RecoveryAction = when {
+            httpStatus in setOf(401, 403, 404, 410) || errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+                RecoveryAction.RE_RESOLVE
+            errorCode in setOf(
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+            ) -> RecoveryAction.RETRY_IN_PLACE
+            else -> RecoveryAction.FAILOVER
+        }
 
         fun speedText(bps: Long) = when {
             bps <= 0 -> "没收到数据"

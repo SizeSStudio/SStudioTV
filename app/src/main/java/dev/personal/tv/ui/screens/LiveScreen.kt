@@ -216,10 +216,15 @@ fun LivePlayer(r: Route.LivePlay) {
     val player = remember {
         val h = Live.headers()
         val ua = h.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
-        val ds = OkHttpDataSource.Factory(Net.client)
+        val ds = OkHttpDataSource.Factory(Net.mediaClient)
             .setUserAgent(ua ?: "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Safari/537.36")
             .setDefaultRequestProperties(h.filterKeys { !it.equals("User-Agent", true) })
-        ExoPlayer.Builder(ctx, AudioFx.renderers(ctx)).setMediaSourceFactory(DefaultMediaSourceFactory(ds)).build()
+        ExoPlayer.Builder(ctx, AudioFx.renderers(ctx))
+            .setLoadControl(dev.personal.tv.media.MediaCache.loadControl())
+            .setAudioAttributes(dev.personal.tv.media.MediaCache.audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(ds))
+            .build()
     }
 
     fun tune() {

@@ -14,7 +14,8 @@ Manages main-process Media3 disk caching, playback-vs-background bandwidth prior
   - `[MediaCache.kt:MediaCache.playerHungry]` — `@Synchronized playerHungry(who: Any, on: Boolean)` adds/removes `C.PRIORITY_PLAYBACK` on `priority` per caller token.
   - `[MediaCache.kt:MediaCache.downloadDir]` — `internal fun downloadDir(): File` returns `<externalFilesDir or filesDir>/downloads`.
   - `[MediaCache.kt:MediaCache.hasDownloadData]` / `[MediaCache.kt:MediaCache.downloadBytes]` / `[MediaCache.kt:MediaCache.metered]` — Storage inspection and active metered-network check.
-  - `[MediaCache.kt:MediaCache.upstream]` / `[MediaCache.kt:MediaCache.factory]` — Builders for `OkHttpDataSource.Factory` (using `Net.client`) and `CacheDataSource.Factory`.
+  - `[MediaCache.kt:MediaCache.audioAttributes]` / `[MediaCache.kt:MediaCache.loadControl]` — Shared `USAGE_MEDIA`/`AUDIO_CONTENT_TYPE_MOVIE` attributes (for `handleAudioFocus = true`) and `DeviceTier`-tuned `DefaultLoadControl` (`1.5s` start / `2.5s` rebuffer, `24 MiB` low-end / `48 MiB` normal target buffer cap).
+  - `[MediaCache.kt:MediaCache.upstream]` / `[MediaCache.kt:MediaCache.factory]` — Builders for `OkHttpDataSource.Factory` (using isolated `Net.mediaClient`) and `CacheDataSource.Factory`.
 - `[Downloads.kt:Downloads]` — Offline download queue and lifecycle coordinator singleton:
   - `[Downloads.kt:Downloads.CHANNEL]` — Notification channel ID `"downloads"`.
   - `[Downloads.kt:Downloads.Meta]` — Serializable episode metadata stored in `DownloadRequest.data` (with computed `lineKey = "$siteKey|$flag"`).

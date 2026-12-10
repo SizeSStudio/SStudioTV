@@ -25,7 +25,7 @@ class LocalServer private constructor(port: Int) : NanoHTTPD(null, port) {
             return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "forbidden")
         }
         return when (uri) {
-            "/proxy" -> proxy(params)
+            "/proxy" -> proxy(mergeProxyParams(params, session.headers))
             "/" -> text("ok")
             else -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "not found")
         }
@@ -44,16 +44,29 @@ class LocalServer private constructor(port: Int) : NanoHTTPD(null, port) {
         }
         val code = (r[0] as? Int) ?: 200
         val mime = (r[1] as? String) ?: "application/octet-stream"
-        val body: InputStream = when (val b = r[2]) {
-            is InputStream -> b
-            is ByteArray -> ByteArrayInputStream(b)
-            null -> ByteArrayInputStream(ByteArray(0))
-            else -> ByteArrayInputStream(b.toString().toByteArray())
-        }
-        val status = Response.Status.lookup(code) ?: Response.Status.OK
-        val resp = newChunkedResponse(status, mime, body)
         @Suppress("UNCHECKED_CAST")
-        (r.getOrNull(3) as? Map<String, String>)?.forEach { (k, v) -> resp.addHeader(k, v) }
+        val headers = (r.getOrNull(3) as? Map<String, String>).orEmpty()
+        val status = Response.Status.lookup(code) ?: Response.Status.OK
+        val resp = if (code in setOf(301, 302, 303, 307, 308)) {
+            (r[2] as? InputStream)?.let { runCatching { it.close() } }
+            newFixedLengthResponse(status, mime, "")
+        } else {
+            val contentLength = parseContentLength(headers)
+            val body: InputStream = when (val b = r[2]) {
+                is InputStream -> b
+                is ByteArray -> ByteArrayInputStream(b)
+                null -> ByteArrayInputStream(ByteArray(0))
+                else -> ByteArrayInputStream(b.toString().toByteArray())
+            }
+            // 插件显式给了 Content-Length（特别是 206 Range 分段拖动）时走定长响应，避免同时发 Content-Length + Transfer-Encoding: chunked 引发播放器协议错误
+            if (contentLength != null) newFixedLengthResponse(status, mime, body, contentLength)
+            else newChunkedResponse(status, mime, body)
+        }
+        headers.forEach { (k, v) ->
+            if (!k.equals("Content-Length", true) && !k.equals("Transfer-Encoding", true)) {
+                resp.addHeader(k, v)
+            }
+        }
         return resp
     }
 
@@ -62,14 +75,27 @@ class LocalServer private constructor(port: Int) : NanoHTTPD(null, port) {
     companion object {
         private const val TAG = "LocalServer"
         private const val PRIMARY = 9978
+        private const val PROXY_SOCKET_TIMEOUT_MS = 30_000
         /** 局域网访问口令，插件进程启动时由 SpiderService 设置（[LanToken]）；没设置时局域网一律拒绝 */
         @Volatile var token: String? = null
         /** 已经发出去的地址可能带着旧端口，所以开过的端口都留着继续服务 */
         private val servers = java.util.concurrent.CopyOnWriteArrayList<LocalServer>()
 
+        /** 合并请求头（如 range/user-agent/cookie）到插件代理参数中；query 参数优先，绝不覆盖 do 等访问控制参数 */
+        internal fun mergeProxyParams(query: Map<String, String>, headers: Map<String, String>): Map<String, String> {
+            val out = LinkedHashMap<String, String>(headers.size + query.size)
+            headers.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) out[k.lowercase()] = v }
+            out.putAll(query)
+            return out
+        }
+
+        internal fun parseContentLength(headers: Map<String, String>): Long? =
+            headers.entries.firstOrNull { it.key.equals("Content-Length", true) }
+                ?.value?.trim()?.toLongOrNull()?.takeIf { it >= 0L }
+
         private fun tryStart(port: Int): Boolean {
             val s = LocalServer(port)
-            if (runCatching { s.start(SOCKET_READ_TIMEOUT, true) }.isFailure) return false
+            if (runCatching { s.start(PROXY_SOCKET_TIMEOUT_MS, true) }.isFailure) return false
             servers.add(s)
             Log.i(TAG, "listening on *:$port")
             return true
