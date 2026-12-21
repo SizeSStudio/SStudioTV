@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -39,9 +40,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -299,7 +302,12 @@ fun LivePlayer(r: Route.LivePlay) {
     }
     // 按主页键、进屏保：直播停掉（不在后台出声、不白跑流量），回来重新连当前台
     OnAppHidden(onHide = { player.stop() }, onShow = { tune() })
-    LaunchedEffect(Unit) { delay(50); runCatching { focus.requestFocus() } }
+    LaunchedEffect(overlay) {
+        if (!overlay) {
+            withFrameNanos { }
+            runCatching { focus.requestFocus() }
+        }
+    }
     // 4 个小时没按过遥控器：多半是电视关了、盒子没关，停掉别白跑流量、别一直亮屏
     LaunchedEffect(lastKey) {
         delay(4 * 3600_000L)
@@ -308,27 +316,31 @@ fun LivePlayer(r: Route.LivePlay) {
         status = "已经 4 个小时没操作，停播了。按 OK 继续看"
     }
     LaunchedEffect(banner) { showBanner = true; delay(4000); showBanner = false }
-    BackHandler(enabled = overlay) { overlay = false; runCatching { focus.requestFocus() } }
+    BackHandler(enabled = overlay) { overlay = false }
 
     Box(
         Modifier.fillMaxSize().background(Color.Black)
-            .onPreviewKeyEvent { lastKey = System.currentTimeMillis(); false }
-            .focusRequester(focus)
-            .onKeyEvent { e ->
-                if (overlay || e.type != KeyEventType.KeyDown) return@onKeyEvent false
-                if (asleep && e.key in listOf(Key.DirectionCenter, Key.Enter)) { tune(); return@onKeyEvent true }
-                when (e.key) {
-                    Key.DirectionUp, Key.ChannelUp -> move(-1)
-                    Key.DirectionDown, Key.ChannelDown -> move(1)
-                    Key.DirectionLeft -> signal(-1)
-                    Key.DirectionRight -> signal(1)
-                    Key.DirectionCenter, Key.Enter, Key.Menu -> overlay = true
-                    else -> return@onKeyEvent false
-                }
-                true
-            }
-            .focusable(),
+            .onPreviewKeyEvent { lastKey = System.currentTimeMillis(); false },
     ) {
+        // 独立 1dp 兄弟 catcher（overlay 展开时禁用 canFocus），防止 Compose 子焦点退出截获第一次 Back
+        Box(
+            Modifier.size(1.dp).focusRequester(focus)
+                .focusProperties { canFocus = !overlay }
+                .onKeyEvent { e ->
+                    if (overlay || e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    if (asleep && e.key in listOf(Key.DirectionCenter, Key.Enter)) { tune(); return@onKeyEvent true }
+                    when (e.key) {
+                        Key.DirectionUp, Key.ChannelUp -> move(-1)
+                        Key.DirectionDown, Key.ChannelDown -> move(1)
+                        Key.DirectionLeft -> signal(-1)
+                        Key.DirectionRight -> signal(1)
+                        Key.DirectionCenter, Key.Enter, Key.Menu -> overlay = true
+                        else -> return@onKeyEvent false
+                    }
+                    true
+                }
+                .focusable(),
+        )
         AndroidView(
             factory = {
                 PlayerView(it).apply {
@@ -366,7 +378,6 @@ fun LivePlayer(r: Route.LivePlay) {
         if (overlay) ChannelPicker(gi, ci) { g, c ->
             overlay = false
             if (g != gi || c != ci) { gi = g; ci = c; ui = 0; tune() }
-            runCatching { focus.requestFocus() }
         }
     }
 }

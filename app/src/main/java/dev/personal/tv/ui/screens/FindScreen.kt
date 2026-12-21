@@ -36,6 +36,7 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -297,13 +298,26 @@ fun WishScreen(mem: FocusMemory) {
             T("想看", 18.sp, weight = FontWeight.Bold)
             T("${titles.size} 部 · 只存在这台电视上 · 按菜单键移出", 10.sp, Palette.T3)
         }
-        PosterGridWithInfo(titles, mem, grid, top = 112.dp, emptyText = "还没有想看的。在任何海报上按菜单键，选「加入想看」")
+        PosterGridWithInfo(
+            titles, mem, grid, top = 112.dp,
+            emptyText = "还没有想看的。在任何海报上按菜单键，选「加入想看」",
+            removeOnWishToggle = true,
+        )
     }
 }
 
 /** 6 列海报网格 + 右侧焦点信息栏，找片和想看共用 */
 @Composable
-private fun PosterGridWithInfo(titles: List<Title>, mem: FocusMemory, grid: LazyGridState, top: androidx.compose.ui.unit.Dp, emptyText: String, onMore: (() -> Unit)? = null, embedded: Boolean = false) {
+private fun PosterGridWithInfo(
+    titles: List<Title>,
+    mem: FocusMemory,
+    grid: LazyGridState,
+    top: androidx.compose.ui.unit.Dp,
+    emptyText: String,
+    onMore: (() -> Unit)? = null,
+    embedded: Boolean = false,
+    removeOnWishToggle: Boolean = false,
+) {
     val nav = LocalNav.current
     if (onMore != null) {
         val size by rememberUpdatedState(titles.size)
@@ -317,6 +331,34 @@ private fun PosterGridWithInfo(titles: List<Title>, mem: FocusMemory, grid: Lazy
     }
     var focusedId by rememberSaveable { mutableStateOf<String?>(null) }
     val info = titles.firstOrNull { it.id == focusedId } ?: titles.firstOrNull()
+    val itemReqs = remember { HashMap<String, FocusRequester>() }
+    fun reqFor(id: String) = itemReqs.getOrPut(id) { FocusRequester() }
+    var restoreId by remember { mutableStateOf<String?>(null) }
+    var restoreTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(restoreTick) {
+        val targetId = restoreId ?: return@LaunchedEffect
+        if (restoreTick == 0) return@LaunchedEffect
+        mem.lastKey = "p:$targetId"
+        withFrameNanos { }
+        delay(40)
+        if (runCatching { itemReqs[targetId]?.requestFocus() }.isFailure) {
+            delay(60)
+            runCatching { itemReqs[targetId]?.requestFocus() }
+        }
+    }
+    fun shiftFocusOnRemove(t: Title) {
+        val idx = titles.indexOfFirst { it.id == t.id }
+        val neighbor = when {
+            idx >= 0 && idx + 1 < titles.size -> titles[idx + 1]
+            idx > 0 -> titles[idx - 1]
+            else -> null
+        }
+        focusedId = neighbor?.id
+        if (neighbor != null) {
+            restoreId = neighbor.id
+            restoreTick++
+        }
+    }
 
     Box(Modifier.fillMaxSize().padding(top = top)) {
         if (titles.isEmpty()) {
@@ -341,9 +383,15 @@ private fun PosterGridWithInfo(titles: List<Title>, mem: FocusMemory, grid: Lazy
                         PosterCell(
                             t,
                             sub = listOfNotNull(t.year.takeIf { it > 0 }?.toString(), shortRegion.takeIf { it.isNotEmpty() }).joinToString(" · "),
-                            focusModifier = Modifier.remembered(mem, "p:${t.id}", isDefault = t == titles.first()),
+                            focusModifier = Modifier.focusRequester(reqFor(t.id)).remembered(mem, "p:${t.id}", isDefault = t == titles.first()),
                             onClick = { nav.openDetail(t.id) },
-                            onMenu = { nav.posterMenu(t) },
+                            onMenu = {
+                                nav.posterMenu(
+                                    t,
+                                    onWishRemoved = if (removeOnWishToggle) ({ shiftFocusOnRemove(t) }) else null,
+                                    onHidden = { shiftFocusOnRemove(t) },
+                                )
+                            },
                             onFocus = { focusedId = t.id },
                         )
                     }

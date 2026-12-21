@@ -25,8 +25,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -90,6 +92,7 @@ import dev.personal.tv.ui.components.Stars
 import dev.personal.tv.ui.components.StatusBadge
 import dev.personal.tv.ui.components.T
 import dev.personal.tv.ui.components.Landscape
+import dev.personal.tv.ui.components.UserInput
 import dev.personal.tv.source.Eps
 import dev.personal.tv.source.Sources
 import dev.personal.tv.ui.components.dashedBorder
@@ -128,6 +131,22 @@ fun HomeScreen(mem: FocusMemory) {
     var actionTrigger by remember { mutableStateOf<HomeActionTrigger?>(null) }
     var restoreKey by remember { mutableStateOf<String?>(null) }
     var restoreTick by remember { mutableIntStateOf(0) }
+    val hotListState = rememberLazyListState()
+    val cwListState = rememberLazyListState()
+    var hadHot by remember { mutableStateOf(hot.isNotEmpty()) }
+    LaunchedEffect(hot.isNotEmpty()) {
+        if (!hadHot && hot.isNotEmpty()) {
+            hadHot = true
+            hotListState.scrollToItem(0)
+            // 冷启动首次拉回豆瓣热门：若无继续观看且用户尚未操作，自动将首焦落到第一张热门卡片
+            if (cw.isEmpty() && !Sources.empty && UserInput.lastKeyNanos == 0L && (mem.lastKey == null || mem.lastKey?.startsWith("tab:") == true)) {
+                val firstId = hot.first().id
+                focusedId = firstId
+                restoreKey = "hot:$firstId"
+                restoreTick++
+            }
+        }
+    }
     LaunchedEffect(restoreTick) {
         val k = restoreKey ?: return@LaunchedEffect
         if (restoreTick == 0) return@LaunchedEffect
@@ -140,11 +159,70 @@ fun HomeScreen(mem: FocusMemory) {
         }
     }
 
+    /** 移出继续观看并平滑把焦点与 Hero 移交到相邻有效卡片（三选项弹窗与菜单键共用） */
+    fun removeFromContinue(title: Title, toastMsg: String) {
+        val idx = cw.indexOfFirst { it.first.id == title.id }
+        val neighborCw = when {
+            idx >= 0 && idx + 1 < cw.size -> cw[idx + 1].first
+            idx > 0 -> cw[idx - 1].first
+            else -> null
+        }
+        val nextTargetId = neighborCw?.id ?: hot.firstOrNull()?.id
+        val nextKey = when {
+            neighborCw != null -> "cw:${neighborCw.id}"
+            hot.isNotEmpty() -> "hot:${hot.first().id}"
+            Sources.empty -> "onboard"
+            else -> "more"
+        }
+        Store.hideFromContinue(title.id)
+        nav.toast(toastMsg)
+        focusedId = nextTargetId
+        restoreKey = nextKey
+        restoreTick++
+    }
+
+    /** 热门卡片选「不感兴趣」后平滑把焦点与 Hero 移交到相邻有效卡片 */
+    fun afterHideHot(title: Title) {
+        val idx = hot.indexOfFirst { it.id == title.id }
+        val neighborHot = when {
+            idx >= 0 && idx + 1 < hot.size -> hot[idx + 1]
+            idx > 0 -> hot[idx - 1]
+            else -> null
+        }
+        val nextTargetId = neighborHot?.id ?: cw.firstOrNull()?.first?.id
+        val nextKey = when {
+            neighborHot != null -> "hot:${neighborHot.id}"
+            cw.isNotEmpty() -> "cw:${cw.first().first.id}"
+            Sources.empty -> "onboard"
+            else -> "more"
+        }
+        focusedId = nextTargetId
+        restoreKey = nextKey
+        restoreTick++
+    }
+
     // 焦点到「最近热门」时：大标题不动，继续观看这一行往上收起，热门顶到它的位置
     var hotFocused by remember { mutableStateOf(false) }
     var cwH by remember { mutableIntStateOf(0) }
     val shift by animateFloatAsState(if (hotFocused) -cwH.toFloat() else 0f, tween(if (dev.personal.tv.data.DeviceTier.lowEnd) 160 else 240, easing = EaseOut), label = "rows")
     val cwAlpha by animateFloatAsState(if (hotFocused) 0f else 1f, tween(if (dev.personal.tv.data.DeviceTier.lowEnd) 120 else 180), label = "cw")
+
+    // 首页分级返回：在「最近热门」深处或继续观看非首卡按返回先回焦顶部首卡，已在首卡/顶栏才交由 MainScreen 双击退出
+    val canReturnToFirst = (hotFocused && (cw.isNotEmpty() || (hot.isNotEmpty() && focusedId != hot.first().id))) ||
+        (!hotFocused && cw.isNotEmpty() && focusedId != null && focusedId != cw.first().first.id)
+    BackHandler(enabled = actionTrigger == null && nav.menu == null && canReturnToFirst) {
+        val targetId = cw.firstOrNull()?.first?.id ?: hot.firstOrNull()?.id
+        val targetKey = when {
+            cw.isNotEmpty() -> "cw:${cw.first().first.id}"
+            hot.isNotEmpty() -> "hot:${hot.first().id}"
+            else -> null
+        }
+        if (targetKey != null) {
+            focusedId = targetId
+            restoreKey = targetKey
+            restoreTick++
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         Crossfade(backdrop, animationSpec = tween(dev.personal.tv.data.DeviceTier.crossfadeMs), label = "backdrop") { a ->
@@ -197,6 +275,7 @@ fun HomeScreen(mem: FocusMemory) {
                     SectionTitle("继续观看", "按最近观看排序", modifier = Modifier.padding(start = Dimens.SafeH))
                     EdgeScroll {
                         LazyRow(
+                            state = cwListState,
                             contentPadding = PaddingValues(horizontal = Dimens.SafeH, vertical = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(15.dp),
                         ) {
@@ -204,9 +283,10 @@ fun HomeScreen(mem: FocusMemory) {
                                 val key = "cw:${t.id}"
                                 ContinueCard(
                                     t, p,
-                                    Modifier.focusRequester(reqFor(key)).remembered(mem, key, isDefault = t.id == cw.first().first.id),
+                                    Modifier.focusRequester(reqFor(key)).remembered(mem, key, isDefault = !Sources.empty && t.id == cw.first().first.id),
                                     onFocus = { focusedId = t.id },
                                     onOpenActions = { actionTrigger = HomeActionTrigger(t, p, key) },
+                                    onRemoveFromMenu = { removeFromContinue(t, "已移出，观看记录不会删除") },
                                 )
                             }
                         }
@@ -222,6 +302,7 @@ fun HomeScreen(mem: FocusMemory) {
                     SectionTitle("最近热门", "豆瓣", modifier = Modifier.padding(start = Dimens.SafeH))
                     EdgeScroll {
                         LazyRow(
+                            state = hotListState,
                             contentPadding = PaddingValues(horizontal = Dimens.SafeH, vertical = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(15.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -230,27 +311,29 @@ fun HomeScreen(mem: FocusMemory) {
                                 val key = "hot:${t.id}"
                                 PosterCard(
                                     t, if (t.name.length > 4) 9.sp else 10.sp, 6.dp,
-                                    Modifier.size(hotW, hotW * 1.5f).focusRequester(reqFor(key)).remembered(mem, key, isDefault = cw.isEmpty() && t == hot.first()),
+                                    Modifier.size(hotW, hotW * 1.5f).focusRequester(reqFor(key)).remembered(mem, key, isDefault = !Sources.empty && cw.isEmpty() && t == hot.first()),
                                     onClick = { actionTrigger = HomeActionTrigger(t, Store.progress[t.id], key) },
-                                    onMenu = { nav.posterMenu(t) },
+                                    onMenu = { nav.posterMenu(t, onHidden = { afterHideHot(t) }) },
                                     onFocus = { focusedId = t.id },
                                 )
                             }
-                            item(key = "more") {
-                                Focusable(
-                                    onClick = { nav.selectTab(Tab.FIND, focusContent = true) },
-                                    modifier = Modifier.size(150.dp, hotW * 1.5f).remembered(mem, "more"),
-                                    corner = 6.dp,
-                                ) { f ->
-                                    Column(
-                                        Modifier.fillMaxSize()
-                                            .background(if (f) Palette.Ghost8 else Color.Transparent)
-                                            .dashedBorder(Color.White.copy(alpha = 0.18f), 6.dp)
-                                            .padding(horizontal = 14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
-                                    ) {
-                                        T("更多去找片", 12.sp, Palette.T2)
-                                        T("榜单 · 分类 · 筛选", 9.sp, Palette.T3)
+                            if (hot.isNotEmpty()) {
+                                item(key = "more") {
+                                    Focusable(
+                                        onClick = { nav.selectTab(Tab.FIND, focusContent = true) },
+                                        modifier = Modifier.size(150.dp, hotW * 1.5f).focusRequester(reqFor("more")).remembered(mem, "more"),
+                                        corner = 6.dp,
+                                    ) { f ->
+                                        Column(
+                                            Modifier.fillMaxSize()
+                                                .background(if (f) Palette.Ghost8 else Color.Transparent)
+                                                .dashedBorder(Color.White.copy(alpha = 0.18f), 6.dp)
+                                                .padding(horizontal = 14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                                        ) {
+                                            T("更多去找片", 12.sp, Palette.T2)
+                                            T("榜单 · 分类 · 筛选", 9.sp, Palette.T3)
+                                        }
                                     }
                                 }
                             }
@@ -282,26 +365,8 @@ fun HomeScreen(mem: FocusMemory) {
                     }
                 },
                 onRemoveRecord = {
-                    // 先算出移除后要平稳承接焦点的相邻有效卡片（同位下一张 -> 前一张 -> 热门首张 -> 新手引导/更多）
-                    val idx = cw.indexOfFirst { it.first.id == trig.title.id }
-                    val neighborCw = when {
-                        idx >= 0 && idx + 1 < cw.size -> cw[idx + 1].first
-                        idx > 0 -> cw[idx - 1].first
-                        else -> null
-                    }
-                    val nextTargetId = neighborCw?.id ?: hot.firstOrNull()?.id
-                    val nextKey = when {
-                        neighborCw != null -> "cw:${neighborCw.id}"
-                        hot.isNotEmpty() -> "hot:${hot.first().id}"
-                        Sources.empty -> "onboard"
-                        else -> "more"
-                    }
                     actionTrigger = null
-                    Store.hideFromContinue(trig.title.id)
-                    nav.toast("已将《${trig.title.name}》移出继续观看")
-                    focusedId = nextTargetId
-                    restoreKey = nextKey
-                    restoreTick++
+                    removeFromContinue(trig.title, "已将《${trig.title.name}》移出继续观看")
                 },
                 onDetail = {
                     actionTrigger = null
@@ -420,7 +485,14 @@ internal fun resumeTarget(t: Title, p: Progress): Target? =
     Resume.target(t, p, Lines.ref(Lines.get(t.id), p.line, t.name)?.episodes)
 
 @Composable
-private fun ContinueCard(t: Title, p: Progress, modifier: Modifier, onFocus: () -> Unit, onOpenActions: () -> Unit) {
+private fun ContinueCard(
+    t: Title,
+    p: Progress,
+    modifier: Modifier,
+    onFocus: () -> Unit,
+    onOpenActions: () -> Unit,
+    onRemoveFromMenu: () -> Unit,
+) {
     val nav = LocalNav.current
     val newEps = Store.newEpisodes(t, p)
     Focusable(
@@ -433,7 +505,7 @@ private fun ContinueCard(t: Title, p: Progress, modifier: Modifier, onFocus: () 
                 listOf(
                     MenuItem("打开详情") { nav.openDetail(t.id) },
                     MenuItem("找类似") { nav.openDetail(t.id, similar = true) },
-                    MenuItem("移出继续观看") { Store.hideFromContinue(t.id); nav.toast("已移出，观看记录不会删除") },
+                    MenuItem("移出继续观看") { onRemoveFromMenu() },
                 ),
             )
         },

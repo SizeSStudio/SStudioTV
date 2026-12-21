@@ -1,5 +1,6 @@
 package dev.personal.tv.ui.screens
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -20,8 +21,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -29,6 +35,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,15 +50,27 @@ import dev.personal.tv.ui.components.focusBubbleSurface
 import dev.personal.tv.ui.components.remembered
 import dev.personal.tv.ui.theme.Dimens
 import dev.personal.tv.ui.theme.Palette
+import kotlinx.coroutines.delay
 
 /** 首页 / 找片 / 想看 / 直播 几个标签共用的外壳：极简隐形顶栏 + 内容 */
 @Composable
 fun MainScreen() {
     val nav = LocalNav.current
+    val ctx = LocalContext.current
     val tabReqs = remember { Tab.entries.associateWith { FocusRequester() } }
+    var lastExitBackAt by remember { mutableLongStateOf(0L) }
     BackHandler(enabled = nav.tab != Tab.HOME) {
         nav.selectTab(Tab.HOME)
         runCatching { tabReqs.getValue(Tab.HOME).requestFocus() }
+    }
+    BackHandler(enabled = nav.tab == Tab.HOME && nav.menu == null) {
+        val now = System.currentTimeMillis()
+        if (now - lastExitBackAt < 2_000L) {
+            (ctx as? Activity)?.finish()
+        } else {
+            lastExitBackAt = now
+            nav.toast("再按一次返回退出 SStudioTV")
+        }
     }
     val holder = rememberSaveableStateHolder()
     val mem = nav.mem("main#${nav.tab.name}")
@@ -73,12 +92,20 @@ fun MainScreen() {
  * Apple TV+ / Netflix 极简隐形顶栏：
  * - 彻底移除主导航外层大胶囊托盘以及「搜索 / 设置」常态描边外壳；
  * - 未聚焦态为无框干净排版文字与图标，当前选中 Tab 以纯白加粗 + 底部极细短高亮指示条标识；
- * - 仅遥控器聚焦态浮现 10dp 电影感圆角矩形丝光白高亮。
+ * - 仅遥控器聚焦态浮现 10dp 电影感圆角矩形丝光白高亮；
+ * - Tab 聚焦加 240ms 停留防抖：快速横穿去「搜索 / 设置」时不串台、不触发中间页加载、不篡改返回落点。
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun TopBar(mem: FocusMemory, tabReqs: Map<Tab, FocusRequester>) {
     val nav = LocalNav.current
+    var hoveredTab by remember { mutableStateOf<Tab?>(null) }
+    LaunchedEffect(hoveredTab) {
+        val h = hoveredTab ?: return@LaunchedEffect
+        if (h == nav.tab) return@LaunchedEffect
+        delay(240)
+        nav.selectTab(h)
+    }
     Row(
         Modifier.fillMaxWidth().padding(start = Dimens.SafeH, end = Dimens.SafeH, top = 18.dp).heightIn(min = 38.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -92,9 +119,10 @@ private fun TopBar(mem: FocusMemory, tabReqs: Map<Tab, FocusRequester>) {
         ) {
             // 搜索：常态无框无底，聚焦才浮现 10dp 圆角矩形白底黑字
             Focusable(
-                onClick = { nav.openSearch() },
+                onClick = { hoveredTab = null; nav.openSearch() },
                 modifier = Modifier.remembered(mem, "tab:search"),
                 corner = 10.dp, scale = 1.04f, ring = false,
+                onFocus = { hoveredTab = null },
             ) { f ->
                 Row(
                     Modifier.heightIn(min = 32.dp)
@@ -121,10 +149,10 @@ private fun TopBar(mem: FocusMemory, tabReqs: Map<Tab, FocusRequester>) {
                 Tab.entries.forEach { t ->
                     val selected = nav.tab == t
                     Focusable(
-                        onClick = { nav.selectTab(t, focusContent = true) },
+                        onClick = { hoveredTab = null; nav.selectTab(t, focusContent = true) },
                         modifier = Modifier.focusRequester(tabReqs.getValue(t)).remembered(mem, "tab:${t.name}"),
                         corner = 10.dp, scale = 1.04f, ring = false,
-                        onFocus = { nav.selectTab(t) },
+                        onFocus = { hoveredTab = t },
                     ) { f ->
                         Column(
                             Modifier
@@ -169,9 +197,10 @@ private fun TopBar(mem: FocusMemory, tabReqs: Map<Tab, FocusRequester>) {
         ) {
             Box(Modifier.padding(horizontal = 4.dp), contentAlignment = Alignment.Center) { Clock() }
             Focusable(
-                onClick = { nav.openSettings() },
+                onClick = { hoveredTab = null; nav.openSettings() },
                 modifier = Modifier.remembered(mem, "tab:settings"),
                 corner = 10.dp, scale = 1.04f, ring = false,
+                onFocus = { hoveredTab = null },
             ) { f ->
                 Row(
                     Modifier.heightIn(min = 32.dp)

@@ -85,6 +85,7 @@ import dev.personal.tv.ui.components.T
 import dev.personal.tv.ui.components.Toggle
 import dev.personal.tv.ui.components.Backdrop
 import dev.personal.tv.ui.components.OnAppHidden
+import dev.personal.tv.ui.components.dpadClick
 import dev.personal.tv.ui.components.focusBubbleSurface
 import dev.personal.tv.ui.components.glassDrawer
 import dev.personal.tv.ui.components.glassSurface
@@ -185,6 +186,7 @@ fun PlayerScreen(r: Route.Player) {
     }
     LaunchedEffect(strip) { if (strip) { withFrameNanos { }; runCatching { epReq.requestFocus() } } }
 
+    var lastExitBackAt by remember { mutableLongStateOf(0L) }
     LaunchedEffect(ps.endedFinal) {
         if (ps.endedFinal) {
             cancelSeek()
@@ -192,12 +194,23 @@ fun PlayerScreen(r: Route.Player) {
             strip = false
         }
     }
-    BackHandler(enabled = !idle && !ps.endedFinal) {
+    // 仅拦截实际展开的浮层或手势；出错态（ps.fail != null）与播完态直接放行单按退出，绝不锁死返回键
+    BackHandler(enabled = gesture.active || sheet || strip || controls) {
         when {
             gesture.active -> cancelSeek()
             sheet -> sheet = false
             strip -> strip = false
             else -> controls = false
+        }
+    }
+    // 全屏正常出画面播放中防手滑误退（2 秒内再按一次返回退出）；加载/缓冲/出错/播完态维持单按立刻退出
+    BackHandler(enabled = hasPicture && idle) {
+        val now = System.currentTimeMillis()
+        if (now - lastExitBackAt < 2_000L) {
+            nav.back()
+        } else {
+            lastExitBackAt = now
+            nav.toast("再按一次返回退出播放")
         }
     }
 
@@ -517,7 +530,22 @@ fun PlayerScreen(r: Route.Player) {
                         Spacer(Modifier.weight(1f))
                         T(if (dur > 0) fmtTime(dur) else "--:--", 11.sp, Palette.T2)
                     }
-                    SeekBar(shownPos, dur, barReq) { barFocused = it }
+                    SeekBar(
+                        shownPos, dur, barReq,
+                        downReq = playReq,
+                        upReq = epReq.takeIf { strip },
+                        onFocus = { barFocused = it },
+                        onConfirm = {
+                            if (gesture.active && preview != null) {
+                                val target = preview!!
+                                cancelSeek()
+                                ps.seekTo(target)
+                                if (!ps.playing) ps.togglePlay()
+                            } else {
+                                ps.togglePlay()
+                            }
+                        },
+                    )
                     ControlButtons(
                         t, ps, playReq,
                         onEpisodes = { strip = true },
@@ -528,7 +556,7 @@ fun PlayerScreen(r: Route.Player) {
                         Hint("OK", if (ps.playing) "暂停" else "继续", 9.5.sp)
                         Hint("← →", "快退 / 快进", 9.5.sp)
                         Hint("菜单", "换播放源", 9.5.sp)
-                        Hint("返回", "退出", 9.5.sp)
+                        Hint("返回", "收起", 9.5.sp)
                     }
                 }
             }
@@ -559,12 +587,25 @@ private fun PauseGlyph(modifier: Modifier, size: Dp, color: Color = Color.White)
 }
 
 @Composable
-private fun SeekBar(pos: Int, dur: Int, req: FocusRequester, onFocus: (Boolean) -> Unit) {
+private fun SeekBar(
+    pos: Int,
+    dur: Int,
+    req: FocusRequester,
+    downReq: FocusRequester,
+    upReq: FocusRequester?,
+    onFocus: (Boolean) -> Unit,
+    onConfirm: () -> Unit,
+) {
     var focused by remember { mutableStateOf(false) }
     val f = if (dur == 0) 0f else (pos.toFloat() / dur).coerceIn(0f, 1f)
     Box(
         Modifier.fillMaxWidth().height(16.dp).focusRequester(req)
+            .focusProperties {
+                down = downReq
+                if (upReq != null) up = upReq
+            }
             .onFocusChanged { focused = it.isFocused; onFocus(it.isFocused) }
+            .dpadClick(onClick = onConfirm)
             .focusable(),
         contentAlignment = Alignment.CenterStart,
     ) {
