@@ -49,7 +49,11 @@ import dev.personal.tv.data.Title
 import dev.personal.tv.source.Sources
 import dev.personal.tv.ui.LocalNav
 import dev.personal.tv.ui.MenuItem
+import dev.personal.tv.ui.components.BadgeTone
+import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.Landscape
+import dev.personal.tv.ui.components.StatusBadge
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.screens.resumeTarget
 import dev.personal.tv.ui.theme.Palette
 import kotlinx.coroutines.launch
@@ -96,14 +100,16 @@ fun PhoneHome(goTab: (PTab) -> Unit) {
                                 else -> "○ ${tv.name.take(8)}"
                             },
                             12.sp,
-                            if (tv != null && tvOnline) Palette.Douban else Palette.T2,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.08f))
-                                .clickable { nav.openTvRemote() }.padding(horizontal = 10.dp, vertical = 5.dp),
+                            if (tv != null && tvOnline) Palette.PositiveSoft else Palette.T2,
+                            FontWeight.Medium,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).glassSurface(tone = GlassTone.CONTROL)
+                                .clickable { nav.openTvRemote() }.padding(horizontal = 11.dp, vertical = 5.dp),
                         )
                         Tx(
-                            if (Sources.empty) "未添加片源" else Sources.name, 12.sp, if (Sources.empty) Palette.Bad else Palette.T2,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.08f))
-                                .clickable { nav.openSources() }.padding(horizontal = 10.dp, vertical = 5.dp),
+                            if (Sources.empty) "未添加片源" else Sources.name, 12.sp, if (Sources.empty) Palette.DangerSoft else Palette.T2,
+                            FontWeight.Medium,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).glassSurface(tone = GlassTone.CONTROL)
+                                .clickable { nav.openSources() }.padding(horizontal = 11.dp, vertical = 5.dp),
                         )
                     }
                     SearchBox(Modifier.padding(top = 12.dp)) { nav.openSearch() }
@@ -195,9 +201,13 @@ private fun ContinueCard(t: Title, p: Progress) {
             Landscape(t, Modifier.fillMaxSize())
             Box(Modifier.fillMaxSize().drawBehind { drawRect(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.8f))) })
             if (newEps > 0) {
-                Tx(
-                    "更新 $newEps 集", 10.5.sp, Color.White, FontWeight.Bold,
-                    modifier = Modifier.padding(6.dp).background(Palette.Bad, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+                StatusBadge(
+                    "更新 $newEps 集",
+                    BadgeTone.ACCENT,
+                    modifier = Modifier.padding(6.dp),
+                    fontSize = 10.sp,
+                    horizontalPadding = 6.dp,
+                    verticalPadding = 2.dp,
                 )
             }
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {

@@ -51,38 +51,59 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Canvas
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.tv.material3.Icon
 import dev.personal.tv.data.Catalog
+import dev.personal.tv.data.HomePlayOption
 import dev.personal.tv.data.Progress
 import dev.personal.tv.data.Store
 import dev.personal.tv.data.Title
 import dev.personal.tv.ui.LocalNav
 import dev.personal.tv.ui.MenuItem
 import dev.personal.tv.ui.Tab
+import dev.personal.tv.ui.components.BadgeTone
 import dev.personal.tv.ui.components.DisplayTitle
 import dev.personal.tv.ui.components.Dot
 import dev.personal.tv.ui.components.DoubanTag
 import dev.personal.tv.ui.components.EdgeScroll
 import dev.personal.tv.ui.components.FocusMemory
 import dev.personal.tv.ui.components.Focusable
+import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.Hint
 import dev.personal.tv.ui.components.NoScroll
 import dev.personal.tv.ui.components.PosterCard
 import dev.personal.tv.ui.components.ProgressLine
 import dev.personal.tv.ui.components.SectionTitle
 import dev.personal.tv.ui.components.Stars
+import dev.personal.tv.ui.components.StatusBadge
 import dev.personal.tv.ui.components.T
 import dev.personal.tv.ui.components.Landscape
 import dev.personal.tv.source.Eps
+import dev.personal.tv.source.Sources
 import dev.personal.tv.ui.components.dashedBorder
 import dev.personal.tv.ui.components.fmtTime
 import dev.personal.tv.ui.components.fmtWan
+import dev.personal.tv.ui.components.focusBubbleSurface
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.components.remembered
 import dev.personal.tv.ui.theme.Dimens
 import dev.personal.tv.ui.theme.Palette
+import dev.personal.tv.ui.theme.TvScale
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 private val Bg = Palette.Bg
+
+private data class HomeActionTrigger(val title: Title, val progress: Progress?, val anchorKey: String)
 
 /** 首页：大背景是焦点那部，只有两行——继续观看、最近热门 */
 @Composable
@@ -98,6 +119,24 @@ fun HomeScreen(mem: FocusMemory) {
     // 背景跟随焦点：停留片刻才换，避免快速划过时一直闪
     var backdrop by remember { mutableStateOf(focused) }
     LaunchedEffect(focused?.id) { delay(if (dev.personal.tv.data.DeviceTier.lowEnd) 360 else 280); backdrop = focused }
+
+    // 首页点击卡片弹出的三选项动作浮层（继续播 / 下一集 / 详情）与精准回焦锚点
+    val cardReqs = remember { HashMap<String, FocusRequester>() }
+    fun reqFor(key: String) = cardReqs.getOrPut(key) { FocusRequester() }
+    var actionTrigger by remember { mutableStateOf<HomeActionTrigger?>(null) }
+    var restoreKey by remember { mutableStateOf<String?>(null) }
+    var restoreTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(restoreTick) {
+        val k = restoreKey ?: return@LaunchedEffect
+        if (restoreTick == 0) return@LaunchedEffect
+        mem.lastKey = k
+        withFrameNanos { }
+        delay(40)
+        if (runCatching { cardReqs[k]?.requestFocus() }.isFailure) {
+            delay(60)
+            runCatching { cardReqs[k]?.requestFocus() }
+        }
+    }
 
     // 焦点到「最近热门」时：大标题不动，继续观看这一行往上收起，热门顶到它的位置
     var hotFocused by remember { mutableStateOf(false) }
@@ -132,20 +171,24 @@ fun HomeScreen(mem: FocusMemory) {
                 Modifier.wrapContentHeight(Alignment.Top, unbounded = true)
                     .graphicsLayer { translationY = shift }.padding(top = 10.dp),
             ) {
-                if (dev.personal.tv.source.Sources.empty) Focusable(
+                if (Sources.empty) Focusable(
                     onClick = { nav.openSources() },
                     modifier = Modifier.padding(start = Dimens.SafeH, bottom = 14.dp).remembered(mem, "onboard", isDefault = true),
-                    corner = 10.dp, scale = 1.03f,
+                    corner = 12.dp, scale = 1.03f, ring = false,
                 ) { f ->
                     Row(
-                        Modifier.background(if (f) Color.White else Palette.Douban.copy(alpha = 0.22f)).padding(horizontal = 16.dp, vertical = 10.dp),
+                        Modifier
+                            .then(if (f) Modifier.focusBubbleSurface(12.dp) else Modifier.glassSurface(12.dp, GlassTone.CONTROL, rimTint = Palette.PositiveSoft))
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        Box(Modifier.size(7.dp).background(if (f) Palette.Douban else Palette.PositiveSoft, CircleShape))
                         Column {
                             T("还没有片源 · 加一个才能播放", 13.sp, if (f) Palette.Bg else Palette.T1, FontWeight.SemiBold)
-                            T("SStudioTV 不自带片源。手机扫码或输入一个影视仓 / TVBox 配置地址", 9.5.sp, if (f) Palette.Bg.copy(alpha = 0.6f) else Palette.T2)
+                            T("SStudioTV 不自带片源。手机扫码或输入一个影视仓 / TVBox 配置地址", 9.5.sp, if (f) Palette.Bg.copy(alpha = 0.65f) else Palette.T2)
                         }
-                        T("  ›", 16.sp, if (f) Palette.Bg else Palette.T2)
+                        T("›", 16.sp, if (f) Palette.Bg else Palette.T2)
                     }
                 }
                 if (cw.isNotEmpty()) Column(Modifier.onSizeChanged { cwH = it.height }.graphicsLayer { alpha = cwAlpha }) {
@@ -156,10 +199,12 @@ fun HomeScreen(mem: FocusMemory) {
                             horizontalArrangement = Arrangement.spacedBy(15.dp),
                         ) {
                             items(cw, key = { it.first.id }) { (t, p) ->
+                                val key = "cw:${t.id}"
                                 ContinueCard(
                                     t, p,
-                                    Modifier.remembered(mem, "cw:${t.id}", isDefault = t.id == cw.first().first.id),
+                                    Modifier.focusRequester(reqFor(key)).remembered(mem, key, isDefault = t.id == cw.first().first.id),
                                     onFocus = { focusedId = t.id },
+                                    onOpenActions = { actionTrigger = HomeActionTrigger(t, p, key) },
                                 )
                             }
                         }
@@ -180,10 +225,11 @@ fun HomeScreen(mem: FocusMemory) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             items(hot, key = { it.id }) { t ->
+                                val key = "hot:${t.id}"
                                 PosterCard(
                                     t, if (t.name.length > 4) 9.sp else 10.sp, 6.dp,
-                                    Modifier.size(hotW, hotW * 1.5f).remembered(mem, "hot:${t.id}", isDefault = cw.isEmpty() && t == hot.first()),
-                                    onClick = { nav.openDetail(t.id) },
+                                    Modifier.size(hotW, hotW * 1.5f).focusRequester(reqFor(key)).remembered(mem, key, isDefault = cw.isEmpty() && t == hot.first()),
+                                    onClick = { actionTrigger = HomeActionTrigger(t, Store.progress[t.id], key) },
                                     onMenu = { nav.posterMenu(t) },
                                     onFocus = { focusedId = t.id },
                                 )
@@ -211,6 +257,33 @@ fun HomeScreen(mem: FocusMemory) {
                 }
             }
             }
+        }
+
+        actionTrigger?.let { trig ->
+            HomeActionDialog(
+                t = trig.title,
+                p = trig.progress,
+                onDismiss = {
+                    val k = trig.anchorKey
+                    actionTrigger = null
+                    restoreKey = k
+                    restoreTick++
+                },
+                onPlay = { opt ->
+                    val tg = opt.target ?: return@HomeActionDialog
+                    actionTrigger = null
+                    if (Sources.empty) {
+                        nav.toast("还没有片源，请先添加片源后再播放")
+                        nav.openSources()
+                    } else {
+                        nav.play(trig.title.id, tg.ep, tg.name, resumeAtMs = opt.resumeAtMs)
+                    }
+                },
+                onDetail = {
+                    actionTrigger = null
+                    nav.openDetail(trig.title.id)
+                },
+            )
         }
     }
 }
@@ -262,7 +335,7 @@ private fun HeroInfo(t: Title, p: Progress?, hotRank: Int) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (t.fromSource) {
                 // 片源里来的（站点浏览、片源搜索），没有豆瓣评分
-                T("片源", 10.sp, Color.White, FontWeight.Bold, Modifier.background(Palette.T3, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+                StatusBadge("片源", BadgeTone.NEUTRAL, fontSize = 9.sp, horizontalPadding = 6.dp, verticalPadding = 1.5.dp)
             } else {
                 DoubanTag()
                 if (t.score != null) {
@@ -283,15 +356,10 @@ private fun HeroInfo(t: Title, p: Progress?, hotRank: Int) {
         }
         Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             if (p != null) {
-                val tg = resumeTarget(t, p)
-                Hint("OK", when {
-                    tg == null -> "看完了 · 打开详情看更新"
-                    tg.resume -> "从 ${fmtTime(p.positionSec)} 继续播"
-                    else -> "直接播 " + tg.text(t)
-                })
-                Hint("菜单", "详情 · 移出列表")
+                Hint("OK", "继续播 · 下一集 · 详情")
+                Hint("菜单", "找类似 · 移出列表")
             } else {
-                Hint("OK", "打开详情")
+                Hint("OK", "继续播 · 下一集 · 详情")
                 Hint("菜单", "加入想看 · 找类似")
             }
         }
@@ -328,11 +396,11 @@ internal fun resumeTarget(t: Title, p: Progress): Target? =
     Resume.target(t, p, Lines.ref(Lines.get(t.id), p.line, t.name)?.episodes)
 
 @Composable
-private fun ContinueCard(t: Title, p: Progress, modifier: Modifier, onFocus: () -> Unit) {
+private fun ContinueCard(t: Title, p: Progress, modifier: Modifier, onFocus: () -> Unit, onOpenActions: () -> Unit) {
     val nav = LocalNav.current
     val newEps = Store.newEpisodes(t, p)
     Focusable(
-        onClick = { resumeTarget(t, p)?.let { nav.play(t.id, it.ep, it.name) } ?: nav.openDetail(t.id) },
+        onClick = onOpenActions,
         modifier = modifier.size(220.dp, 124.dp),
         onFocus = onFocus,
         onMenu = {
@@ -357,7 +425,7 @@ private fun ContinueCard(t: Title, p: Progress, modifier: Modifier, onFocus: () 
             val tg = resumeTarget(t, p)
             val sub = when {
                 newEps > 0 -> "看完第 ${p.ep} 集 · 更新到第 ${t.airedEps} 集"
-                t.isEpisodic && p.finishedEp && tg != null && !tg.resume -> "看完${p.epText(t.name)} · 点按播${tg.text(t)}"
+                t.isEpisodic && p.finishedEp && tg != null && !tg.resume -> "看完${p.epText(t.name)} · 下集 ${tg.text(t)}"
                 t.isEpisodic && p.finishedEp -> "看完${p.epText(t.name)}"
                 t.isEpisodic -> "${p.epText(t.name)} · 剩 ${p.remainingMin} 分钟"
                 p.finishedEp -> "看完了"
@@ -369,11 +437,195 @@ private fun ContinueCard(t: Title, p: Progress, modifier: Modifier, onFocus: () 
             if (more != null) T(more, 8.5.sp, Palette.T3, modifier = Modifier.padding(top = 1.dp))
         }
         if (newEps > 0) {
-            T(
-                "更新 $newEps 集", 9.sp, Color(0xFF1A1204), FontWeight.Bold,
-                modifier = Modifier.padding(7.dp).background(Palette.Star, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+            StatusBadge(
+                "更新 $newEps 集",
+                BadgeTone.ACCENT,
+                modifier = Modifier.padding(7.dp),
+                fontSize = 8.5.sp,
+                horizontalPadding = 6.dp,
+                verticalPadding = 2.dp,
             )
         }
         ProgressLine(p.fraction, Modifier.align(Alignment.BottomStart))
+    }
+}
+
+/**
+ * 首页点击卡片弹出的三选项动作浮层（继续播 / 下一集 / 详情）：
+ * - 独立 Dialog 隔离底层焦点，防止方向键逃逸；
+ * - 默认焦点落在「继续播」，连按两下 OK 即可直达续播；
+ * - 无下一集时「下一集」保持三项结构清晰置灰禁用并说明原因，方向键自动跳过直达「详情」；
+ * - 按返回键关闭并由调用方精准还原焦点到原卡片。
+ */
+@Composable
+private fun HomeActionDialog(
+    t: Title,
+    p: Progress?,
+    onDismiss: () -> Unit,
+    onPlay: (HomePlayOption) -> Unit,
+    onDetail: () -> Unit,
+) {
+    val eps = remember(t.id, p?.line) { Lines.ref(Lines.get(t.id), p?.line, t.name)?.episodes }
+    val actions = remember(t, p, eps) { Resume.homeActions(t, p, eps, ::fmtTime) }
+    val firstReq = remember { FocusRequester() }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        TvScale {
+            Box(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    Modifier
+                        .width(344.dp)
+                        .shadow(28.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = 0.6f), spotColor = Color.Black.copy(alpha = 0.7f))
+                        .glassSurface(20.dp, GlassTone.PANEL)
+                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                ) {
+                    T(t.name, 18.sp, Palette.T1, FontWeight.Bold, serif = true, lines = 1)
+                    val meta = buildString {
+                        if (p != null) {
+                            append(if (t.isEpisodic) p.epText(t.name) else "电影")
+                            if (p.finishedEp) append(" · 已看到片尾")
+                            else if (p.durationSec > 0) append(" · 剩余 ${p.remainingMin} 分钟")
+                        } else {
+                            append(t.summary.ifBlank { t.kind.label })
+                        }
+                    }
+                    T(meta, 10.sp, Palette.T3, modifier = Modifier.padding(top = 3.dp, bottom = 12.dp))
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+                    Spacer(Modifier.height(12.dp))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HomeActionRow(
+                            icon = { tint -> Icon(Icons.Filled.PlayArrow, null, Modifier.size(16.dp), tint = tint) },
+                            label = actions.continueOption.label,
+                            subtitle = actions.continueOption.subtitle,
+                            enabled = actions.continueOption.enabled,
+                            modifier = Modifier.focusRequester(firstReq),
+                            onClick = { onPlay(actions.continueOption) },
+                        )
+                        HomeActionRow(
+                            icon = { tint -> SkipNextGlyph(tint, Modifier.size(15.dp)) },
+                            label = actions.nextOption.label,
+                            subtitle = actions.nextOption.subtitle,
+                            enabled = actions.nextOption.enabled,
+                            disabledTag = if (actions.nextOption.enabled) null else "不可用",
+                            onClick = { if (actions.nextOption.enabled) onPlay(actions.nextOption) },
+                        )
+                        HomeActionRow(
+                            icon = { tint -> Icon(Icons.Filled.Info, null, Modifier.size(15.dp), tint = tint) },
+                            label = "详情",
+                            subtitle = actions.detailSubtitle,
+                            enabled = true,
+                            onClick = onDetail,
+                        )
+                    }
+
+                    Row(
+                        Modifier.padding(top = 14.dp, start = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Hint("↑↓", "切换", 9.sp)
+                        Hint("OK", "确认", 9.sp)
+                        Hint("返回", "关闭", 9.sp)
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        delay(40)
+        runCatching { firstReq.requestFocus() }
+    }
+}
+
+@Composable
+private fun SkipNextGlyph(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val tri = Path().apply {
+            moveTo(w * 0.14f, h * 0.18f)
+            lineTo(w * 0.68f, h * 0.50f)
+            lineTo(w * 0.14f, h * 0.82f)
+            close()
+        }
+        drawPath(tri, color = color)
+        val barW = w * 0.14f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.74f, h * 0.18f),
+            size = androidx.compose.ui.geometry.Size(barW, h * 0.64f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW / 2f, barW / 2f),
+        )
+    }
+}
+
+@Composable
+private fun HomeActionRow(
+    icon: @Composable (Color) -> Unit,
+    label: String,
+    subtitle: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    disabledTag: String? = null,
+    onClick: () -> Unit,
+) {
+    if (!enabled) {
+        Row(
+            modifier
+                .fillMaxWidth()
+                .glassSurface(12.dp, GlassTone.SUBTLE)
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier.size(28.dp).background(Color.White.copy(alpha = 0.05f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                icon(Palette.T3.copy(alpha = 0.55f))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                T(label, 13.sp, Palette.T3.copy(alpha = 0.72f), FontWeight.SemiBold)
+                T(subtitle, 9.5.sp, Palette.T3.copy(alpha = 0.62f))
+            }
+            disabledTag?.let {
+                StatusBadge(it, BadgeTone.NEUTRAL, fontSize = 8.sp, horizontalPadding = 6.dp, verticalPadding = 2.dp)
+            }
+        }
+        return
+    }
+    Focusable(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        corner = 12.dp,
+        scale = 1.03f,
+        ring = false,
+    ) { f ->
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .then(if (f) Modifier.focusBubbleSurface(12.dp) else Modifier.glassSurface(12.dp, GlassTone.CONTROL))
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .background(if (f) Palette.Bg.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.10f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                icon(if (f) Palette.Bg else Palette.T1)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                T(label, 13.sp, if (f) Palette.Bg else Palette.T1, FontWeight.SemiBold)
+                T(subtitle, 9.5.sp, if (f) Palette.Bg.copy(alpha = 0.65f) else Palette.T2)
+            }
+            T("›", 15.sp, if (f) Palette.Bg.copy(alpha = 0.7f) else Palette.T3)
+        }
     }
 }

@@ -77,6 +77,7 @@ import dev.personal.tv.source.PlayLine
 import androidx.compose.ui.platform.LocalContext
 import dev.personal.tv.ui.LocalNav
 import dev.personal.tv.ui.Route
+import dev.personal.tv.ui.components.BadgeTone
 import dev.personal.tv.ui.components.Chip
 import dev.personal.tv.ui.components.DisplayTitle
 import dev.personal.tv.ui.components.Dot
@@ -92,6 +93,7 @@ import dev.personal.tv.ui.components.PosterCard
 import dev.personal.tv.ui.components.Score
 import dev.personal.tv.ui.components.SectionTitle
 import dev.personal.tv.ui.components.Stars
+import dev.personal.tv.ui.components.StatusBadge
 import dev.personal.tv.ui.components.T
 import dev.personal.tv.ui.components.Backdrop
 import dev.personal.tv.ui.components.dashedBorder
@@ -311,7 +313,7 @@ private fun DoubanBox(t: Title, modifier: Modifier) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (t.fromSource) {
-            T("片源", 11.sp, Color.White, FontWeight.Bold, Modifier.background(Palette.T3, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp))
+            StatusBadge("片源", BadgeTone.NEUTRAL, fontSize = 10.sp, horizontalPadding = 7.dp, verticalPadding = 2.dp)
             T("豆瓣上没有这部", 16.sp, Palette.T2, FontWeight.Bold)
             T(t.oneLiner, 10.sp, Palette.T3)
             return@Row
@@ -474,7 +476,7 @@ fun EpisodeRow(
     Column(modifier) {
         EpHeader(headReq.takeIf { spans.isNotEmpty() || vs.isNotEmpty() }) {
             T("选集", 13.sp, weight = FontWeight.SemiBold)
-            T("1–$total", 9.5.sp, Palette.T1, modifier = Modifier.background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp))
+            StatusBadge("1–$total", BadgeTone.NEUTRAL, pill = true, fontSize = 9.sp, horizontalPadding = 8.dp, verticalPadding = 2.dp)
             SpanChips(spans, state, headReq) { jump.go(minOf(it, aired - 1).coerceAtLeast(0)) }
             VersionChip(t, line, vs, vf, curReq, if (spans.isEmpty()) headReq else null)
             t.schedule?.let { T("$it · 已更新至 $aired 集", 9.5.sp, Palette.T3) }
@@ -559,7 +561,7 @@ private fun NamedEpisodeRow(
                     )
                 }
             } else {
-                T("共 ${eps.size} 个", 9.5.sp, Palette.T1, modifier = Modifier.background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp))
+                StatusBadge("共 ${eps.size} 个", BadgeTone.NEUTRAL, pill = true, fontSize = 9.sp, horizontalPadding = 8.dp, verticalPadding = 2.dp)
             }
             SpanChips(spans, state, headReq.takeIf { groups.size <= 1 }) { jump.go(it) }
             VersionChip(t, line, versions, vf, curReq, headReq.takeIf { groups.size <= 1 && spans.isEmpty() })
@@ -728,21 +730,20 @@ internal fun hasEpisodes(t: Title, ref: PlayLine?) =
 
 @Composable
 private fun EpChip(f: Boolean, seen: Boolean, isCur: Boolean, isNew: Boolean, p: Progress?, modifier: Modifier, label: @Composable () -> Unit) {
+    val surface = when {
+        f -> Modifier.glassSurface(6.dp, GlassTone.LENS, tint = Color(0xCC2C3546))
+        isCur -> Modifier.glassSurface(6.dp, GlassTone.LENS)
+        seen -> Modifier.glassSurface(6.dp, GlassTone.SUBTLE, tint = Color(0x6612161E))
+        else -> Modifier.glassSurface(6.dp, GlassTone.CONTROL)
+    }
     Box(
-        Modifier.background(
-            when {
-                f -> Color.White.copy(alpha = 0.22f)
-                isCur -> Color.White.copy(alpha = 0.16f)
-                seen -> Palette.Ghost4
-                else -> Palette.Ghost8
-            },
-        ).then(modifier),
+        surface.then(modifier),
         contentAlignment = Alignment.Center,
     ) {
         label()
         if (seen) Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(4.dp).background(Color.White.copy(alpha = 0.25f), RoundedCornerShape(2.dp)))
-        if (isNew) T("新", 6.5.sp, Palette.Star, FontWeight.Bold, Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 3.dp))
-        if (isCur) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(p!!.fraction).height(2.5.dp).background(Color.White))
+        if (isNew) T("新", 6.5.sp, Palette.AccentSoft, FontWeight.Bold, Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 3.5.dp))
+        if (isCur) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(p!!.fraction).height(2.5.dp).background(Palette.FocusFill))
     }
 }
 
@@ -792,7 +793,7 @@ private fun WorthIt(t: Title, @Suppress("UNUSED_PARAMETER") mem: FocusMemory) {
 
 @Composable
 private fun HeatTile(color: Color, src: String, num: Int, text: String?) {
-    Column(Modifier.width(150.dp).background(Palette.Ghost6, RoundedCornerShape(9.dp)).padding(horizontal = 11.dp, vertical = 8.dp)) {
+    Column(Modifier.width(150.dp).glassSurface(10.dp, GlassTone.SUBTLE).padding(horizontal = 12.dp, vertical = 9.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Box(Modifier.size(5.dp).background(color, RoundedCornerShape(1.5.dp)))
             T(src, 9.sp, Palette.T3)

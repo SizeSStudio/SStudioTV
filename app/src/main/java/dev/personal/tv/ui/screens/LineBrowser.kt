@@ -45,7 +45,10 @@ import dev.personal.tv.source.LineSet
 import dev.personal.tv.source.Lines
 import dev.personal.tv.source.PlayLine
 import dev.personal.tv.ui.components.Focusable
+import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.T
+import dev.personal.tv.ui.components.focusBubbleSurface
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.theme.Palette
 import dev.personal.tv.ui.theme.TvScale
 import kotlinx.coroutines.delay
@@ -105,7 +108,14 @@ fun LineBrowser(
                                 onFocus = { shown = l.key; onFocusLine(l.key) },
                             ) { f ->
                                 Column(
-                                    Modifier.fillMaxWidth().background(if (f) Color.White else if (l.key == shown) Palette.Ghost else Color.Transparent)
+                                    Modifier.fillMaxWidth()
+                                        .then(
+                                            when {
+                                                f -> Modifier.focusBubbleSurface(9.dp)
+                                                l.key == shown -> Modifier.glassSurface(9.dp, GlassTone.LENS)
+                                                else -> Modifier
+                                            },
+                                        )
                                         .padding(horizontal = 12.dp, vertical = 7.dp),
                                 ) {
                                     val fg = if (f) Palette.Bg else Palette.T1
@@ -191,7 +201,8 @@ private fun androidx.compose.foundation.layout.ColumnScope.EpisodePane(
                 onFocus = { onFocusEp(key(i)); focusedName = Eps.fullLabel(e.name, t.name) },
             ) { f ->
                 Box(
-                    Modifier.fillMaxSize().background(if (f) Color.White.copy(alpha = 0.22f) else if (isTarget) Color.White.copy(alpha = 0.16f) else Palette.Ghost8),
+                    Modifier.fillMaxSize()
+                        .glassSurface(6.dp, when { f -> GlassTone.LENS; isTarget -> GlassTone.LENS; else -> GlassTone.CONTROL }),
                     contentAlignment = Alignment.Center,
                 ) {
                     T(

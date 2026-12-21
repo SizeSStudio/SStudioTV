@@ -313,8 +313,8 @@ class PlaySession(
         } else {
             if (prev?.resume != null) {
                 if (same) cold = prev.resume
-                else if (prev.finishedEp && startName != null && prev.nextName == startName) {
-                    // 继续观看直接进下一集时也复用详情入口，但仍要在新目录里匹配这一集。
+                else if (startName != null && prev.nextName == startName) {
+                    // 首页/详情直接进下一集时复用上次站点详情入口，仍会在新目录里精确匹配这一集。
                     cold = prev.resume.copy(epName = startName, epIdx = startEp)
                 }
             }

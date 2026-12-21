@@ -139,20 +139,13 @@ data class Progress(
     val remainingMin get() = ((durationSec - positionSec) / 60).coerceAtLeast(1)
 
     companion object {
-        /** 按片长计算片尾窗口秒数（供 finishedEp 与播放器「下一集」浮标共用，保持单一真相源） */
+        /** 按片长计算片尾窗口秒数（供 finishedEp 判定片尾退出是否视作已看完） */
         fun endingWindowSec(durationSec: Int): Int = when {
             durationSec <= 0 -> 0
             durationSec >= 1200 -> 150          // 20 分钟以上正片：最后 2 分 30 秒
             durationSec >= 600 -> 90            // 10–20 分钟短剧/番剧：最后 1 分 30 秒
             durationSec >= 120 -> 45            // 2–10 分钟短片：最后 45 秒
             else -> (durationSec / 6).coerceAtLeast(1)
-        }
-
-        /** 是否处于播放器内弹出「下一集」浮标的片尾区间（需已观看至少 1 分钟避免刚起播误弹） */
-        fun inEndingPrompt(positionSec: Int, durationSec: Int): Boolean {
-            if (durationSec < 120 || positionSec < 60) return false
-            val rem = durationSec - positionSec
-            return rem in 1..endingWindowSec(durationSec)
         }
     }
 }

@@ -14,6 +14,23 @@ data class Target(val ep: Int, val name: String?, val resume: Boolean) {
     fun text(t: Title) = Eps.text(name, name?.let { Eps.number(it, t.name) } ?: ep, t.name)
 }
 
+/** 首页三选项浮层里的单个动作描述（纯逻辑模型，方便单元测试覆盖边界） */
+data class HomePlayOption(
+    val label: String,
+    val subtitle: String,
+    val target: Target?,
+    /** 显式起播位置（毫秒）；-1 表示交由播放器按记录处理 */
+    val resumeAtMs: Long = -1L,
+    val enabled: Boolean = true,
+)
+
+/** 首页卡片按 OK 弹出的三选项：继续播 / 下一集 / 详情 */
+data class HomeActions(
+    val continueOption: HomePlayOption,
+    val nextOption: HomePlayOption,
+    val detailSubtitle: String,
+)
+
 object Resume {
     /**
      * [eps]：选集按哪条线路显示（线路还没搜过就是 null）。
@@ -22,15 +39,126 @@ object Resume {
      */
     fun target(t: Title, p: Progress, eps: List<Episode>?): Target? {
         if (!t.isEpisodic || !p.finishedEp) return Target(p.ep, p.epName, true)
+        return nextEpisode(t, p, eps)
+    }
+
+    /**
+     * 解析当前进度之后的「下一集」目标（不论本集是否已看到片尾）。
+     * 优先级：已缓存线路按名/按号找下一集 -> 进度快照保存的 nextName -> 按序号剧集的 airedEps + 1。
+     * 电影、单集、已到最后一集或无法确定下一集时返回 null。
+     */
+    fun nextEpisode(t: Title, p: Progress, eps: List<Episode>?): Target? {
+        if (!t.isEpisodic) return null
         val name = p.epName
-        if (!eps.isNullOrEmpty() && name != null) {
+        if (!eps.isNullOrEmpty()) {
             val numeric = Eps.numeric(eps, t.name, t.isVariety)
-            val i = Eps.nextIndex(eps, name, t.name, numeric)
-            if (i >= 0) return Target(Eps.number(eps[i].name, t.name) ?: (i + 1), eps[i].name, false)
+            if (name != null) {
+                val i = Eps.nextIndex(eps, name, t.name, numeric)
+                if (i >= 0) return Target(Eps.number(eps[i].name, t.name) ?: (i + 1), eps[i].name, false)
+            } else if (numeric) {
+                val cur = p.episodeNo(t.name)
+                if (cur != null) {
+                    val i = Eps.indexOfNumber(eps, cur + 1, t.name)
+                    if (i >= 0) return Target(cur + 1, eps[i].name, false)
+                }
+            }
         }
         val named = p.isNamed(t.name)
         p.nextName?.let { n -> return Target(Eps.number(n, t.name) ?: (p.ep + 1), n, false) }
-        if (!named && p.ep < t.airedEps) return Target(p.ep + 1, null, false)
+        val curNo = p.episodeNo(t.name)
+        if (!named && curNo != null && curNo < t.airedEps) return Target(curNo + 1, null, false)
         return null
+    }
+
+    /**
+     * 构造首页三选项交互（继续播 / 下一集 / 详情）的完整状态：
+     * - 有历史进度时：「继续播」直达当前集上次进度（彻底播至末尾 <=5s 时重播本集）；「下一集」独立解析下一集并从头起播；
+     * - 无历史进度时（首页推荐/热门卡片）：「继续播」从头起播（电影直接播，剧集从第 1 集播），「下一集」明确禁用并给出原因。
+     */
+    fun homeActions(
+        t: Title,
+        p: Progress?,
+        eps: List<Episode>?,
+        formatTime: (Int) -> String,
+    ): HomeActions {
+        val detailSub = if (t.isEpisodic) "简介 · 选集 · 播放源" else "简介 · 评分 · 播放源"
+        if (p == null) {
+            val firstName = eps?.takeIf { it.isNotEmpty() && !Eps.numeric(it, t.name, t.isVariety) }?.first()?.name
+            val startTarget = Target(1, firstName, false)
+            val startSub = if (t.isEpisodic) "${startTarget.text(t)} · 从头播放" else "从头播放"
+            val nextSub = when {
+                !t.isEpisodic -> "电影无分集"
+                isSingleEpisode(t, eps) -> "单集作品"
+                else -> "尚未观看，请先从头开始"
+            }
+            return HomeActions(
+                continueOption = HomePlayOption(
+                    label = "继续播",
+                    subtitle = startSub,
+                    target = startTarget,
+                    resumeAtMs = 0L,
+                    enabled = true,
+                ),
+                nextOption = HomePlayOption(
+                    label = "下一集",
+                    subtitle = nextSub,
+                    target = null,
+                    enabled = false,
+                ),
+                detailSubtitle = detailSub,
+            )
+        }
+
+        val nearVeryEnd = p.durationSec > 0 && p.positionSec >= (p.durationSec - 5).coerceAtLeast(1)
+        val resumeMs = if (nearVeryEnd || p.positionSec <= 0) 0L else p.positionSec * 1000L
+        val epLabel = p.epText(t.name)
+        val continueSub = when {
+            nearVeryEnd && t.isEpisodic -> "$epLabel · 已播完，重播本集"
+            nearVeryEnd -> "已播完 · 重新播放"
+            p.finishedEp && t.isEpisodic -> "$epLabel · 片尾 ${formatTime(p.positionSec)}"
+            p.finishedEp -> "片尾 ${formatTime(p.positionSec)}"
+            p.positionSec > 0 && t.isEpisodic -> "$epLabel · 上次看到 ${formatTime(p.positionSec)}"
+            p.positionSec > 0 -> "上次看到 ${formatTime(p.positionSec)}"
+            t.isEpisodic -> "$epLabel · 从头播放"
+            else -> "从头播放"
+        }
+        val continueOption = HomePlayOption(
+            label = "继续播",
+            subtitle = continueSub,
+            target = Target(p.ep, p.epName, resume = resumeMs > 0L),
+            resumeAtMs = resumeMs,
+            enabled = true,
+        )
+
+        val next = nextEpisode(t, p, eps)
+        val nextOption = if (next != null) {
+            HomePlayOption(
+                label = "下一集",
+                subtitle = "${next.text(t)} · 从头播放",
+                target = next,
+                resumeAtMs = 0L,
+                enabled = true,
+            )
+        } else {
+            val reason = when {
+                !t.isEpisodic -> "电影无分集"
+                isSingleEpisode(t, eps) -> "单集作品"
+                t.airing -> "已追到最新更新"
+                else -> "已是最后一集"
+            }
+            HomePlayOption(
+                label = "下一集",
+                subtitle = reason,
+                target = null,
+                enabled = false,
+            )
+        }
+        return HomeActions(continueOption, nextOption, detailSub)
+    }
+
+    private fun isSingleEpisode(t: Title, eps: List<Episode>?): Boolean {
+        val lineCount = eps?.size ?: 0
+        if (lineCount > 1 || maxOf(t.totalEps, t.airedEps) > 1) return false
+        return t.full || lineCount == 1
     }
 }

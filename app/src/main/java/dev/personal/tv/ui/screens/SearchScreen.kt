@@ -73,6 +73,7 @@ import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.PosterCell
 import dev.personal.tv.ui.components.T
 import dev.personal.tv.ui.components.TopAlignScroll
+import dev.personal.tv.ui.components.focusBubbleSurface
 import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.components.remembered
 import dev.personal.tv.ui.theme.Dimens
@@ -162,7 +163,7 @@ fun SearchScreen() {
                     Modifier.fillMaxWidth()
                         .then(
                             when {
-                                f -> Modifier.background(Color.White)
+                                f -> Modifier.focusBubbleSurface(10.dp)
                                 ime -> Modifier.glassSurface(10.dp, GlassTone.LENS)
                                 else -> Modifier.glassSurface(10.dp, GlassTone.CONTROL)
                             },
@@ -278,12 +279,14 @@ private fun History(mem: dev.personal.tv.ui.components.FocusMemory) {
             Focusable(
                 onClick = { Prefs.addSearched(h.id, h.name); nav.openDetail(h.id) },
                 modifier = Modifier.remembered(mem, "h:${h.id}"),
-                corner = 18.dp, scale = 1.06f, ring = false,
+                corner = 17.dp, scale = 1.05f, ring = false,
                 onMenu = { Prefs.removeSearched(h.id) },
             ) { f ->
                 T(
-                    h.name, 12.sp, if (f) Palette.Bg else Palette.T1, FontWeight.SemiBold,
-                    Modifier.background(if (f) Color.White else Palette.Ghost8, RoundedCornerShape(18.dp)).padding(horizontal = 16.dp, vertical = 8.dp),
+                    h.name, 11.5.sp, if (f) Palette.Bg else Palette.T1, FontWeight.Medium,
+                    Modifier
+                        .then(if (f) Modifier.focusBubbleSurface(17.dp) else Modifier.glassSurface(17.dp, GlassTone.CONTROL))
+                        .padding(horizontal = 15.dp, vertical = 7.dp),
                 )
             }
         }
@@ -291,11 +294,13 @@ private fun History(mem: dev.personal.tv.ui.components.FocusMemory) {
             Focusable(
                 onClick = { Prefs.clearSearched(); nav.toast("搜索记录清空了") },
                 modifier = Modifier.remembered(mem, "h:clear"),
-                corner = 18.dp, scale = 1.06f, ring = false,
+                corner = 17.dp, scale = 1.05f, ring = false,
             ) { f ->
                 T(
-                    "清空", 12.sp, if (f) Palette.Bg else Palette.T3, FontWeight.SemiBold,
-                    Modifier.background(if (f) Color.White else Color.Transparent, RoundedCornerShape(18.dp)).padding(horizontal = 16.dp, vertical = 8.dp),
+                    "清空", 11.5.sp, if (f) Palette.Bg else Palette.T3, FontWeight.Medium,
+                    Modifier
+                        .then(if (f) Modifier.focusBubbleSurface(17.dp) else Modifier.glassSurface(17.dp, GlassTone.SUBTLE))
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
                 )
             }
         }
@@ -305,9 +310,11 @@ private fun History(mem: dev.personal.tv.ui.components.FocusMemory) {
 /** 「在片源里搜」：豆瓣有结果时放在最后，按了才搜（几十个站点一起搜要十几秒） */
 @Composable
 private fun SrcButton(title: String, sub: String, modifier: Modifier, onClick: () -> Unit) {
-    Focusable(onClick, modifier.padding(top = 6.dp).fillMaxWidth(), corner = 9.dp, scale = 1.02f, ring = false) { f ->
+    Focusable(onClick, modifier.padding(top = 6.dp).fillMaxWidth(), corner = 10.dp, scale = 1.02f, ring = false) { f ->
         Column(
-            Modifier.fillMaxWidth().background(if (f) Color.White else Color.White.copy(alpha = 0.05f)).padding(horizontal = 14.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth()
+                .then(if (f) Modifier.focusBubbleSurface(10.dp) else Modifier.glassSurface(10.dp, GlassTone.SUBTLE))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             T(title, 12.5.sp, if (f) Palette.Bg else Palette.T1, FontWeight.SemiBold)
@@ -318,8 +325,12 @@ private fun SrcButton(title: String, sub: String, modifier: Modifier, onClick: (
 
 @Composable
 private fun Key(label: String, modifier: Modifier, size: androidx.compose.ui.unit.TextUnit = 14.sp, onClick: () -> Unit) {
-    Focusable(onClick, modifier, corner = 7.dp, scale = 1.1f, ring = false) { f ->
-        Box(Modifier.fillMaxWidth().heightIn(min = 35.dp).background(if (f) Color.White else Palette.Ghost6), contentAlignment = Alignment.Center) {
+    Focusable(onClick, modifier, corner = 7.dp, scale = 1.08f, ring = false) { f ->
+        Box(
+            Modifier.fillMaxWidth().heightIn(min = 35.dp)
+                .then(if (f) Modifier.focusBubbleSurface(7.dp) else Modifier.glassSurface(7.dp, GlassTone.SUBTLE)),
+            contentAlignment = Alignment.Center,
+        ) {
             T(label, size, if (f) Palette.Bg else Palette.T2, FontWeight.SemiBold)
         }
     }

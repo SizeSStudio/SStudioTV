@@ -53,12 +53,18 @@ import dev.personal.tv.source.PanLogin
 import dev.personal.tv.source.SiteCfg
 import dev.personal.tv.source.SiteKind
 import dev.personal.tv.source.Sources
+import androidx.compose.ui.draw.shadow
 import dev.personal.tv.ui.LocalNav
+import dev.personal.tv.ui.components.BadgeTone
 import dev.personal.tv.ui.components.Chip
 import dev.personal.tv.ui.components.Focusable
+import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.Hint
+import dev.personal.tv.ui.components.StatusBadge
 import dev.personal.tv.ui.components.T
 import dev.personal.tv.ui.components.Toggle
+import dev.personal.tv.ui.components.focusBubbleSurface
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.components.remembered
 import dev.personal.tv.ui.theme.Dimens
 import dev.personal.tv.ui.theme.Palette
@@ -270,7 +276,11 @@ private fun TvLinkOverlay(onRotateCode: () -> Unit, onReset: () -> Unit, onRetry
                 contentAlignment = Alignment.Center,
             ) {
                 Row(
-                    Modifier.width(640.dp).background(Palette.Panel, RoundedCornerShape(16.dp)).padding(26.dp),
+                    Modifier
+                        .width(640.dp)
+                        .shadow(28.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black.copy(alpha = 0.6f), spotColor = Color.Black.copy(alpha = 0.7f))
+                        .glassSurface(18.dp, GlassTone.PANEL)
+                        .padding(26.dp),
                     horizontalArrangement = Arrangement.spacedBy(26.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -293,7 +303,7 @@ private fun TvLinkOverlay(onRotateCode: () -> Unit, onReset: () -> Unit, onRetry
                         T("连接手机 · 局域网联动", 17.sp, weight = FontWeight.Bold)
                         T("同一 Wi‑Fi 下，在手机端 SStudioTV 打开「连电视」自动发现本机后输入下方配对码（或粘贴地址）。无需账号，不经过云端。", 10.sp, Palette.T2, lines = 3, lineHeight = 15.sp)
                         Row(
-                            Modifier.padding(top = 4.dp).background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
+                            Modifier.padding(top = 4.dp).glassSurface(10.dp, GlassTone.RAIL).padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
@@ -309,10 +319,10 @@ private fun TvLinkOverlay(onRotateCode: () -> Unit, onReset: () -> Unit, onRetry
                         if (last != null) T("最近：$last", 9.5.sp, Palette.Douban)
                         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (startErr != null && !running) {
-                                Chip("重试启动", false, onRetry, size = 10.5.sp, height = 28.dp, idleBg = Color.White.copy(alpha = 0.08f))
+                                Chip("重试启动", false, onRetry, size = 10.5.sp, height = 28.dp, idleBg = Palette.Ghost)
                             }
-                            Chip("换配对码", false, onRotateCode, size = 10.5.sp, height = 28.dp, idleBg = Color.White.copy(alpha = 0.08f))
-                            Chip("重置授权", false, onReset, size = 10.5.sp, height = 28.dp, idleBg = Color.White.copy(alpha = 0.08f))
+                            Chip("换配对码", false, onRotateCode, size = 10.5.sp, height = 28.dp, idleBg = Palette.Ghost)
+                            Chip("重置授权", false, onReset, size = 10.5.sp, height = 28.dp, idleBg = Palette.Ghost)
                             Chip("关闭", true, onClose, Modifier.focusRequester(closeReq), size = 10.5.sp, height = 28.dp)
                         }
                     }
@@ -342,14 +352,14 @@ private fun CrashLogOverlay(text: String, onClear: () -> Unit, onClose: () -> Un
             },
         contentAlignment = Alignment.Center,
     ) {
-        Column(Modifier.fillMaxSize().background(Palette.Panel, RoundedCornerShape(14.dp)).padding(20.dp)) {
+        Column(Modifier.fillMaxSize().glassSurface(16.dp, GlassTone.PANEL).padding(20.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     T("上次闪退日志（本机脱敏）", 15.sp, weight = FontWeight.Bold)
                     T("↑ ↓ 翻页 · 拍给开发者或清除", 9.5.sp, Palette.T3, modifier = Modifier.padding(top = 2.dp))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("清除记录", false, onClear, size = 10.5.sp, height = 26.dp, idleBg = Color.White.copy(alpha = 0.08f))
+                    Chip("清除记录", false, onClear, size = 10.5.sp, height = 26.dp, idleBg = Palette.Ghost)
                     Chip("关闭", true, onClose, Modifier.focusRequester(closeReq), size = 10.5.sp, height = 26.dp)
                 }
             }
@@ -390,15 +400,12 @@ private fun SiteRow(s: SiteCfg, modifier: Modifier) {
         onMenu = { if (rank != null && rank > 0) Prefs.moveUp(s.key) },
     ) { fg ->
         if (usable) {
-            val (label, bg) = when (pref) {
-                Prefs.SitePref.PREFER -> "优先 ${rank!! + 1}" to Palette.Douban
-                Prefs.SitePref.BLOCK -> "不用" to Palette.Bad
-                Prefs.SitePref.DEFAULT -> "默认" to Color.Transparent
+            val onLight = fg == Palette.Bg
+            when (pref) {
+                Prefs.SitePref.PREFER -> StatusBadge("优先 ${rank!! + 1}", BadgeTone.POSITIVE, onLight = onLight, fontSize = 9.5.sp, horizontalPadding = 7.dp, verticalPadding = 2.dp)
+                Prefs.SitePref.BLOCK -> StatusBadge("不用", BadgeTone.DANGER, onLight = onLight, fontSize = 9.5.sp, horizontalPadding = 7.dp, verticalPadding = 2.dp)
+                Prefs.SitePref.DEFAULT -> T("默认", 9.5.sp, fg.copy(alpha = 0.55f), FontWeight.Medium, Modifier.padding(horizontal = 4.dp))
             }
-            T(
-                label, 10.sp, if (bg == Color.Transparent) fg.copy(alpha = 0.55f) else Color.White, FontWeight.SemiBold,
-                Modifier.background(bg, RoundedCornerShape(5.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
-            )
         }
     }
 }
@@ -441,10 +448,10 @@ private fun Row(
     title: String, sub: String, modifier: Modifier, dim: Boolean = false,
     onClick: () -> Unit, onMenu: (() -> Unit)? = null, trailing: @Composable (Color) -> Unit,
 ) {
-    Focusable(onClick, modifier.fillMaxWidth().padding(vertical = 1.dp), corner = 9.dp, scale = 1.02f, ring = false, onMenu = onMenu) { f ->
+    Focusable(onClick, modifier.fillMaxWidth().padding(vertical = 1.dp), corner = 10.dp, scale = 1.02f, ring = false, onMenu = onMenu) { f ->
         val fg = if (f) Palette.Bg else Palette.T1
         androidx.compose.foundation.layout.Row(
-            Modifier.fillMaxWidth().heightIn(min = 46.dp).background(if (f) Color.White else Color.Transparent).padding(horizontal = 12.dp, vertical = 5.dp),
+            Modifier.fillMaxWidth().heightIn(min = 46.dp).then(if (f) Modifier.focusBubbleSurface(10.dp) else Modifier).padding(horizontal = 12.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {

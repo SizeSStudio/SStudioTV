@@ -25,18 +25,24 @@ import androidx.tv.material3.darkColorScheme
 object Palette {
     val Bg = Color(0xFF0A0C0F)
     val T1 = Color(0xFFF3F4F6)
-    val T2 = T1.copy(alpha = 0.68f)
-    val T3 = T1.copy(alpha = 0.42f)
+    val T2 = T1.copy(alpha = 0.70f)
+    val T3 = T1.copy(alpha = 0.44f)
+    /** TV 焦点温润丝光白：比纯 #FFFFFF 柔和不眩光，暗室 10-foot 仍有极高对比度 */
+    val FocusFill = Color(0xFFF3F5F8)
     val Star = Color(0xFFFFB13B)
     val Douban = Color(0xFF2DBE60)
     val Bad = Color(0xFFFF5A4F)
+    /** 克制语义柔色：用于状态气泡与微标签，避免刺眼荧光色块 */
+    val AccentSoft = Color(0xFFFFCA6B)
+    val PositiveSoft = Color(0xFF5EE090)
+    val DangerSoft = Color(0xFFFF837A)
     val Bili = Color(0xFFFB7299)
     val Weibo = Color(0xFFFF8200)
     val Ghost = Color.White.copy(alpha = 0.12f)
     val Ghost8 = Color.White.copy(alpha = 0.08f)
     val Ghost6 = Color.White.copy(alpha = 0.06f)
     val Ghost4 = Color.White.copy(alpha = 0.04f)
-    val Panel = Color(0xE612151A)
+    val Panel = Color(0xEC0F131A)
 }
 
 object Dimens {

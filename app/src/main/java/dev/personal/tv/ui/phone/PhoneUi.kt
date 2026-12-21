@@ -52,7 +52,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.personal.tv.data.Store
 import dev.personal.tv.data.Title
+import dev.personal.tv.ui.components.BadgeTone
+import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.PosterArt
+import dev.personal.tv.ui.components.StatusBadge
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.theme.Palette
 
 /** 手机界面的颜色：底色、文字沿用电视的 [Palette]，卡片和分隔线另配 */
@@ -133,18 +137,18 @@ fun Pill(
     strong: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val bg = when {
-        selected && strong -> Palette.T1
-        selected -> Color.White.copy(alpha = 0.16f)
-        else -> Color.White.copy(alpha = 0.06f)
+    val surface = when {
+        selected && strong -> Modifier.background(Palette.FocusFill)
+        selected -> Modifier.glassSurface(tone = GlassTone.LENS)
+        else -> Modifier.glassSurface(tone = GlassTone.CONTROL)
     }
     val fg = if (selected && strong) PC.Bg else if (selected) Palette.T1 else Palette.T2
     Row(
-        modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick)
+        modifier.clip(RoundedCornerShape(50)).then(surface).clickable(onClick = onClick)
             .height(32.dp).padding(horizontal = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Tx(text, 13.sp, fg, if (selected) FontWeight.SemiBold else FontWeight.Normal)
+        Tx(text, 13.sp, fg, if (selected) FontWeight.SemiBold else FontWeight.Medium)
         if (dropdown) Tx(" ▾", 11.sp, fg.copy(alpha = 0.6f))
     }
 }
@@ -217,30 +221,39 @@ fun PosterTile(
             val dim = t.lines == 0
             PosterArt(t, if (t.name.length > 4) 11.sp else 13.sp, Modifier.fillMaxSize().graphicsLayer { alpha = if (dim) 0.5f else 1f }, bottomPadding = 8.dp)
             if (dim) {
-                Tx(
-                    "暂无线路", 10.sp, Color.White.copy(alpha = 0.85f), FontWeight.SemiBold,
-                    modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                StatusBadge(
+                    "暂无线路",
+                    BadgeTone.NEUTRAL,
+                    modifier = Modifier.align(Alignment.Center),
+                    fontSize = 10.sp,
+                    horizontalPadding = 7.dp,
+                    verticalPadding = 2.dp,
                 )
             }
             t.scoreText?.let {
-                Tx(
-                    it, 11.sp, Palette.Star, FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp)
-                        .background(Color.Black.copy(alpha = 0.62f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+                StatusBadge(
+                    it,
+                    BadgeTone.ACCENT,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp),
+                    fontSize = 10.5.sp,
+                    horizontalPadding = 5.5.dp,
+                    verticalPadding = 1.5.dp,
                 )
             }
             if (t.id in Store.wish) {
                 Box(
-                    Modifier.align(Alignment.TopEnd).padding(5.dp).size(18.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                    Modifier.align(Alignment.TopEnd).padding(5.dp).size(19.dp).glassSurface(tone = GlassTone.BADGE),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Filled.Favorite, null, Modifier.size(11.dp), tint = Palette.Star) }
+                ) { Icon(Icons.Filled.Favorite, null, Modifier.size(11.dp), tint = Palette.AccentSoft) }
             }
             if (badge != null) {
-                Tx(
-                    badge, 10.sp, Palette.T1, FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.TopStart).padding(5.dp)
-                        .background(Color.Black.copy(alpha = 0.62f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+                StatusBadge(
+                    badge,
+                    BadgeTone.NEUTRAL,
+                    modifier = Modifier.align(Alignment.TopStart).padding(5.dp),
+                    fontSize = 10.sp,
+                    horizontalPadding = 5.5.dp,
+                    verticalPadding = 1.5.dp,
                 )
             }
         }

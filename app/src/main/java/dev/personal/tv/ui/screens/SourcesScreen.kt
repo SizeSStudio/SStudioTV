@@ -58,9 +58,14 @@ import dev.personal.tv.source.Remote
 import dev.personal.tv.source.Sources
 import dev.personal.tv.source.TvConfig
 import dev.personal.tv.ui.LocalNav
+import dev.personal.tv.ui.components.BadgeTone
 import dev.personal.tv.ui.components.Focusable
+import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.Hint
+import dev.personal.tv.ui.components.StatusBadge
 import dev.personal.tv.ui.components.T
+import dev.personal.tv.ui.components.focusBubbleSurface
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.components.remembered
 import dev.personal.tv.ui.theme.Dimens
 import dev.personal.tv.ui.theme.Palette
@@ -171,17 +176,14 @@ fun SourcesScreen() {
                         },
                     ) { f ->
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 50.dp).background(if (f) Color.White else Color.Transparent).padding(horizontal = 12.dp, vertical = 3.dp),
+                            Modifier.fillMaxWidth().heightIn(min = 50.dp).then(if (f) Modifier.focusBubbleSurface(10.dp) else Modifier).padding(horizontal = 12.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
                                 T(e.name, 13.sp, if (f) Palette.Bg else Palette.T1, FontWeight.SemiBold)
                                 T(e.url, 9.sp, if (f) Palette.Bg.copy(alpha = 0.6f) else Palette.T3)
                             }
-                            if (cur) T(
-                                "当前", 10.sp, Color.White, FontWeight.SemiBold,
-                                Modifier.background(Palette.Douban, RoundedCornerShape(5.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
-                            )
+                            if (cur) StatusBadge("当前", BadgeTone.POSITIVE, onLight = f, fontSize = 9.5.sp, horizontalPadding = 7.dp, verticalPadding = 2.dp)
                         }
                     }
                 }
@@ -266,7 +268,7 @@ fun SourcesScreen() {
 
         // ---------------- 右：手机扫码 ----------------
         Column(
-            Modifier.width(330.dp).fillMaxHeight().background(Palette.Ghost6, RoundedCornerShape(14.dp)).padding(22.dp),
+            Modifier.width(330.dp).fillMaxHeight().glassSurface(16.dp, GlassTone.SUBTLE).padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             T("手机扫码添加", 15.sp, weight = FontWeight.Bold)

@@ -63,9 +63,12 @@ import dev.personal.tv.ui.LocalNav
 import dev.personal.tv.ui.components.Chip
 import dev.personal.tv.ui.components.FocusMemory
 import dev.personal.tv.ui.components.Focusable
+import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.PosterCell
 import dev.personal.tv.ui.components.T
 import dev.personal.tv.ui.components.TopAlignScroll
+import dev.personal.tv.ui.components.focusBubbleSurface
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.components.remembered
 import dev.personal.tv.ui.theme.Dimens
 import dev.personal.tv.ui.theme.Palette
@@ -266,23 +269,23 @@ fun SitesScreen(mem: FocusMemory) {
                 var posterIdx by remember { mutableStateOf(-1) }
                 val classes = head.classes.orEmpty()
                 LazyRow(
-                    Modifier.fillMaxWidth().heightIn(min = 30.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 32.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     contentPadding = PaddingValues(horizontal = 4.dp),
                 ) {
                     item(key = HOME) {
-                        Chip("首页", cls == HOME, { cls = HOME }, Modifier.remembered(mem, "cls:$HOME").then(if (cls == HOME) Modifier.focusRequester(clsReq) else Modifier), size = 11.sp, height = 22.dp, idleBg = Color.White.copy(alpha = 0.08f))
+                        Chip("首页", cls == HOME, { cls = HOME }, Modifier.remembered(mem, "cls:$HOME").then(if (cls == HOME) Modifier.focusRequester(clsReq) else Modifier), size = 11.sp, height = 25.dp, idleBg = Palette.Ghost)
                     }
                     itemsIndexed(classes, key = { i, c -> "c:$i:${c.id}" }) { _, c ->
-                        Chip(c.name, cls == c.id, { cls = c.id }, Modifier.remembered(mem, "cls:${c.id}").then(if (cls == c.id) Modifier.focusRequester(clsReq) else Modifier), size = 11.sp, height = 22.dp, idleBg = Color.White.copy(alpha = 0.08f))
+                        Chip(c.name, cls == c.id, { cls = c.id }, Modifier.remembered(mem, "cls:${c.id}").then(if (cls == c.id) Modifier.focusRequester(clsReq) else Modifier), size = 11.sp, height = 25.dp, idleBg = Palette.Ghost)
                     }
                 }
                 if (trail.isNotEmpty()) Row(
                     Modifier.padding(start = 4.dp, top = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Chip("‹ 返回上一层", false, { popFolder() }, Modifier.focusRequester(backReq), size = 10.5.sp, height = 22.dp, idleBg = Color.White.copy(alpha = 0.08f))
+                    Chip("‹ 返回上一层", false, { popFolder() }, Modifier.focusRequester(backReq), size = 10.5.sp, height = 25.dp, idleBg = Palette.Ghost)
                     T(trail.joinToString(" › ") { it.second }, 10.sp, Palette.T2)
                 }
                 val status = when {
@@ -335,11 +338,17 @@ fun SitesScreen(mem: FocusMemory) {
 
 @Composable
 private fun SiteItem(label: String, sub: String, on: Boolean, modifier: Modifier, onFocus: () -> Unit, onClick: () -> Unit) {
-    Focusable(onClick, modifier.fillMaxWidth(), corner = 8.dp, scale = 1.02f, ring = false, onFocus = onFocus) { f ->
-        val fg = when { f -> Palette.Bg; on -> Palette.Douban; else -> Palette.T1 }
+    Focusable(onClick, modifier.fillMaxWidth(), corner = 9.dp, scale = 1.02f, ring = false, onFocus = onFocus) { f ->
+        val fg = when { f -> Palette.Bg; on -> Palette.PositiveSoft; else -> Palette.T1 }
         Column(
             Modifier.fillMaxWidth().heightIn(min = 36.dp)
-                .background(if (f) Color.White else if (on) Color.White.copy(alpha = 0.08f) else Color.Transparent, RoundedCornerShape(8.dp))
+                .then(
+                    when {
+                        f -> Modifier.focusBubbleSurface(9.dp)
+                        on -> Modifier.glassSurface(9.dp, GlassTone.LENS)
+                        else -> Modifier
+                    },
+                )
                 .padding(horizontal = 10.dp, vertical = 3.dp),
             verticalArrangement = Arrangement.Center,
         ) {
