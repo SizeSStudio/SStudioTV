@@ -128,27 +128,28 @@ fun FindScreen(mem: FocusMemory, embedded: Boolean = false) {
     Box(Modifier.fillMaxSize()) {
         Column(
             if (embedded) Modifier.padding(start = 4.dp) else Modifier.padding(start = Dimens.SafeH, end = Dimens.SafeH, top = 68.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    Modifier.glassSurface(18.dp, GlassTone.RAIL).padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    KINDS.forEachIndexed { i, k ->
+            // 一级分类：Netflix / Apple TV 风格无框纯文本标签 + 底部短高亮线；排序：无边框极简标签
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                KINDS.forEachIndexed { i, k ->
+                    Chip(
+                        k.label, kind == i, { kind = i }, Modifier.remembered(mem, "kind:$i"),
+                        size = 12.sp, height = 30.dp, corner = 8.dp, underline = true,
+                    )
+                }
+                VLine()
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    LISTS.forEachIndexed { i, l ->
                         Chip(
-                            k.label, kind == i, { kind = i }, Modifier.remembered(mem, "kind:$i"),
-                            size = 11.5.sp, height = 28.dp,
+                            l.first, list == i, { list = i }, Modifier.remembered(mem, "list:$i"),
+                            size = 10.5.sp, height = 27.dp, corner = 8.dp, emphasized = true,
                         )
                     }
                 }
-                VLine()
-                LISTS.forEachIndexed { i, l ->
-                    Chip(l.first, list == i, { list = i }, Modifier.remembered(mem, "list:$i"), height = 28.dp, idleBg = Palette.Ghost, emphasized = true)
-                }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                T("筛选", 10.sp, Palette.T3, modifier = Modifier.padding(end = 3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                T("筛选", 10.sp, Palette.T3, modifier = Modifier.padding(start = 4.dp, end = 4.dp))
                 Dropdown(GENRES, genre, { genre = it }, mem, "genre")
                 Dropdown(REGIONS, region, { region = it }, mem, "region")
                 Dropdown(YEARS, year, { year = it }, mem, "year")
@@ -165,7 +166,7 @@ fun FindScreen(mem: FocusMemory, embedded: Boolean = false) {
             }
         }
         PosterGridWithInfo(
-            titles, mem, grid, top = if (embedded) 80.dp else 150.dp, embedded = embedded,
+            titles, mem, grid, top = if (embedded) 74.dp else 144.dp, embedded = embedded,
             emptyText = if (page.loading) "" else page.error ?: "没有符合条件的片子，放宽一下筛选试试",
             onMore = ::more,
         )
@@ -228,10 +229,10 @@ private fun Dropdown(options: List<String>, value: Int, set: (Int) -> Unit, mem:
     Box {
         Chip(
             options[value], value != 0, { open = true }, Modifier.focusRequester(anchor).remembered(mem, key),
-            idleBg = Palette.Ghost, dropdown = true,
+            size = 10.5.sp, height = 26.dp, corner = 8.dp, dropdown = true, emphasized = true,
         )
         if (open) {
-            val dy = with(LocalDensity.current) { 26.dp.roundToPx() }
+            val dy = with(LocalDensity.current) { 28.dp.roundToPx() }
             Popup(
                 offset = IntOffset(0, dy),
                 onDismissRequest = { open = false },

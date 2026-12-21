@@ -131,16 +131,22 @@ fun LiveScreen(mem: FocusMemory) {
                         Focusable(
                             onClick = { gi = i },
                             modifier = Modifier.fillMaxWidth().remembered(mem, "g:$i", isDefault = i == gi),
-                            corner = 8.dp, scale = 1.03f, ring = false,
+                            corner = 9.dp, scale = 1.025f, ring = false,
                             onFocus = { gi = i },
                         ) { f ->
                             Row(
                                 Modifier.fillMaxWidth().heightIn(min = 36.dp)
-                                    .background(when { f -> Color.White; i == gi -> Palette.Ghost; else -> Color.Transparent })
+                                    .then(
+                                        when {
+                                            f -> Modifier.focusBubbleSurface(9.dp)
+                                            i == gi -> Modifier.background(Color.White.copy(alpha = 0.09f), RoundedCornerShape(9.dp))
+                                            else -> Modifier
+                                        },
+                                    )
                                     .padding(horizontal = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                T(g.name, 12.sp, if (f) Palette.Bg else Palette.T1, if (i == gi) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                                T(g.name, 12.sp, if (f) Palette.Bg else if (i == gi) Palette.T1 else Palette.T2, if (i == gi || f) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
                                 T("${g.channels.size}", 9.5.sp, if (f) Palette.Bg.copy(alpha = 0.5f) else Palette.T3)
                             }
                         }

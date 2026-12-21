@@ -196,7 +196,8 @@ fun SourcesScreen() {
                     ) { f ->
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 50.dp)
-                                .background(if (f) Color.White else Palette.Ghost6).padding(horizontal = 12.dp),
+                                .then(if (f) Modifier.focusBubbleSurface(9.dp) else Modifier.background(Palette.Ghost6, RoundedCornerShape(9.dp)))
+                                .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (typing) {
@@ -229,7 +230,7 @@ fun SourcesScreen() {
                         corner = 9.dp, scale = 1.02f, ring = false,
                     ) { f ->
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 44.dp).background(if (f) Color.White else Color.Transparent).padding(horizontal = 12.dp, vertical = 3.dp),
+                            Modifier.fillMaxWidth().heightIn(min = 44.dp).then(if (f) Modifier.focusBubbleSurface(9.dp) else Modifier).padding(horizontal = 12.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
@@ -247,7 +248,7 @@ fun SourcesScreen() {
                         corner = 9.dp, scale = 1.02f, ring = false,
                     ) { f ->
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 44.dp).background(if (f) Color.White else Color.Transparent).padding(horizontal = 12.dp, vertical = 3.dp),
+                            Modifier.fillMaxWidth().heightIn(min = 44.dp).then(if (f) Modifier.focusBubbleSurface(9.dp) else Modifier).padding(horizontal = 12.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {

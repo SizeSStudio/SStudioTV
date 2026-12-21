@@ -170,7 +170,7 @@ object Resume {
                 target = null,
                 enabled = true,
                 kind = HomeSecondKind.REMOVE_RECORD,
-                confirmMessage = "《${t.name}》已看完，要将它移出首页「继续观看」吗？",
+                confirmMessage = "本片已看完，确认移出首页「继续观看」？",
             )
             isSingleEpisode(t, eps) -> HomePlayOption(
                 label = "移出继续观看",
@@ -178,7 +178,7 @@ object Resume {
                 target = null,
                 enabled = true,
                 kind = HomeSecondKind.REMOVE_RECORD,
-                confirmMessage = "《${t.name}》为单集作品，没有下一集了，要移除这条观看记录吗？",
+                confirmMessage = "本片为单集作品，确认移出首页「继续观看」？",
             )
             t.airing -> HomePlayOption(
                 label = "移出继续观看",
@@ -186,7 +186,7 @@ object Resume {
                 target = null,
                 enabled = true,
                 kind = HomeSecondKind.REMOVE_RECORD,
-                confirmMessage = "《${t.name}》已追到最新一集，暂无下一集，要暂时移出「继续观看」吗？",
+                confirmMessage = "已追到最新更新，确认暂时移出「继续观看」？",
             )
             else -> HomePlayOption(
                 label = "移出继续观看",
@@ -194,7 +194,7 @@ object Resume {
                 target = null,
                 enabled = true,
                 kind = HomeSecondKind.REMOVE_RECORD,
-                confirmMessage = "已到最后一集，没有下一集了，要移除这条观看记录吗？",
+                confirmMessage = "已到最后一集，确认移出首页「继续观看」？",
             )
         }
         return HomeActions(continueOption, nextOption, detailSub)

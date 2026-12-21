@@ -10,10 +10,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -23,13 +25,9 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -40,15 +38,13 @@ import dev.personal.tv.ui.Tab
 import dev.personal.tv.ui.components.Clock
 import dev.personal.tv.ui.components.FocusMemory
 import dev.personal.tv.ui.components.Focusable
-import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.T
 import dev.personal.tv.ui.components.focusBubbleSurface
-import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.components.remembered
 import dev.personal.tv.ui.theme.Dimens
 import dev.personal.tv.ui.theme.Palette
 
-/** 首页 / 找片 / 想看 / 直播 几个标签共用的外壳：顶栏 + 内容 */
+/** 首页 / 找片 / 想看 / 直播 几个标签共用的外壳：极简隐形顶栏 + 内容 */
 @Composable
 fun MainScreen() {
     val nav = LocalNav.current
@@ -73,6 +69,12 @@ fun MainScreen() {
     }
 }
 
+/**
+ * Apple TV+ / Netflix 极简隐形顶栏：
+ * - 彻底移除主导航外层大胶囊托盘以及「搜索 / 设置」常态描边外壳；
+ * - 未聚焦态为无框干净排版文字与图标，当前选中 Tab 以纯白加粗 + 底部极细短高亮指示条标识；
+ * - 仅遥控器聚焦态浮现 10dp 电影感圆角矩形丝光白高亮。
+ */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun TopBar(mem: FocusMemory, tabReqs: Map<Tab, FocusRequester>) {
@@ -86,52 +88,74 @@ private fun TopBar(mem: FocusMemory, tabReqs: Map<Tab, FocusRequester>) {
                 .focusProperties { enter = { tabReqs.getValue(nav.tab) } }
                 .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            // 搜索独立悬浮胶囊（与主导航轨保持间距，清晰可聚焦）
+            // 搜索：常态无框无底，聚焦才浮现 10dp 圆角矩形白底黑字
             Focusable(
                 onClick = { nav.openSearch() },
                 modifier = Modifier.remembered(mem, "tab:search"),
-                corner = 17.dp, scale = 1.045f, ring = false,
+                corner = 10.dp, scale = 1.04f, ring = false,
             ) { f ->
                 Row(
-                    Modifier.heightIn(min = 34.dp)
-                        .then(if (f) Modifier.focusBubbleSurface(17.dp) else Modifier.glassSurface(17.dp, GlassTone.CONTROL))
-                        .padding(horizontal = 13.dp, vertical = 5.dp),
+                    Modifier.heightIn(min = 32.dp)
+                        .then(if (f) Modifier.focusBubbleSurface(10.dp) else Modifier)
+                        .padding(horizontal = 11.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(Icons.Filled.Search, "搜索", Modifier.size(13.5.dp), tint = if (f) Palette.Bg else Palette.T1.copy(alpha = 0.88f))
-                    T("搜索", 11.5.sp, if (f) Palette.Bg else Palette.T1.copy(alpha = 0.88f), if (f) FontWeight.SemiBold else FontWeight.Medium)
+                    Icon(Icons.Filled.Search, "搜索", Modifier.size(14.dp), tint = if (f) Palette.Bg else Palette.T1.copy(alpha = 0.78f))
+                    T("搜索", 12.sp, if (f) Palette.Bg else Palette.T1.copy(alpha = 0.78f), if (f) FontWeight.SemiBold else FontWeight.Medium)
                 }
             }
-            // 主导航分段暗玻璃轨：外层沉稳烟熏槽 + 当前选中项克制玻璃透镜
+            Box(
+                Modifier
+                    .padding(horizontal = 8.dp)
+                    .size(1.dp, 14.dp)
+                    .background(Color.White.copy(alpha = 0.14f)),
+            )
+            // 主导航：彻底无外层胶囊托盘，未选柔灰白、当前选中纯白加粗 + 2dp 底部短高亮指示条
             Row(
-                Modifier.glassSurface(18.dp, GlassTone.RAIL).padding(3.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Tab.entries.forEach { t ->
                     val selected = nav.tab == t
                     Focusable(
                         onClick = { nav.selectTab(t, focusContent = true) },
                         modifier = Modifier.focusRequester(tabReqs.getValue(t)).remembered(mem, "tab:${t.name}"),
-                        corner = 15.dp, scale = 1.035f, ring = false,
+                        corner = 10.dp, scale = 1.04f, ring = false,
                         onFocus = { nav.selectTab(t) },
                     ) { f ->
-                        val surface = when {
-                            f -> Modifier.focusBubbleSurface(15.dp)
-                            selected -> Modifier.glassSurface(15.dp, GlassTone.LENS)
-                            else -> Modifier
-                        }
-                        Box(
-                            Modifier.heightIn(min = 28.dp).then(surface).padding(horizontal = 14.dp, vertical = 4.dp),
-                            contentAlignment = Alignment.Center,
+                        Column(
+                            Modifier
+                                .heightIn(min = 32.dp)
+                                .then(if (f) Modifier.focusBubbleSurface(10.dp) else Modifier)
+                                .padding(horizontal = 13.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
                         ) {
                             T(
-                                t.label, 12.sp,
-                                when { f -> Palette.Bg; selected -> Palette.T1; else -> Palette.T2 },
-                                if (selected || f) FontWeight.SemiBold else FontWeight.Medium,
+                                t.label, 12.5.sp,
+                                when {
+                                    f -> Palette.Bg
+                                    selected -> Palette.T1
+                                    else -> Palette.T2
+                                },
+                                when {
+                                    f -> FontWeight.SemiBold
+                                    selected -> FontWeight.Bold
+                                    else -> FontWeight.Medium
+                                },
+                            )
+                            Box(
+                                Modifier
+                                    .padding(top = 3.dp)
+                                    .width(18.dp)
+                                    .height(2.dp)
+                                    .background(
+                                        if (selected && !f) Palette.T1 else Color.Transparent,
+                                        RoundedCornerShape(1.dp),
+                                    ),
                             )
                         }
                     }
@@ -143,22 +167,21 @@ private fun TopBar(mem: FocusMemory, tabReqs: Map<Tab, FocusRequester>) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // 时钟为纯只读信息，不套按钮胶囊壳，避免与右侧「设置」按钮视觉撞脸
             Box(Modifier.padding(horizontal = 4.dp), contentAlignment = Alignment.Center) { Clock() }
             Focusable(
                 onClick = { nav.openSettings() },
                 modifier = Modifier.remembered(mem, "tab:settings"),
-                corner = 17.dp, scale = 1.045f, ring = false,
+                corner = 10.dp, scale = 1.04f, ring = false,
             ) { f ->
                 Row(
-                    Modifier.heightIn(min = 34.dp)
-                        .then(if (f) Modifier.focusBubbleSurface(17.dp) else Modifier.glassSurface(17.dp, GlassTone.CONTROL))
-                        .padding(horizontal = 13.dp, vertical = 5.dp),
+                    Modifier.heightIn(min = 32.dp)
+                        .then(if (f) Modifier.focusBubbleSurface(10.dp) else Modifier)
+                        .padding(horizontal = 11.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(Icons.Filled.Settings, "设置", Modifier.size(13.5.dp), tint = if (f) Palette.Bg else Palette.T1.copy(alpha = 0.88f))
-                    T("设置", 11.5.sp, if (f) Palette.Bg else Palette.T1.copy(alpha = 0.88f), if (f) FontWeight.SemiBold else FontWeight.Medium)
+                    Icon(Icons.Filled.Settings, "设置", Modifier.size(14.dp), tint = if (f) Palette.Bg else Palette.T1.copy(alpha = 0.78f))
+                    T("设置", 12.sp, if (f) Palette.Bg else Palette.T1.copy(alpha = 0.78f), if (f) FontWeight.SemiBold else FontWeight.Medium)
                 }
             }
         }

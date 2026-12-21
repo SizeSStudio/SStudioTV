@@ -198,7 +198,7 @@ fun PhonePlayer(r: Route.Player) {
         // 画面出来以后右上角小字：暂停时缓冲进度和时间，卡住时速度
         ps.cornerText()?.let {
             Tx(it, 12.sp, Palette.T1, modifier = Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.displayCutout).padding(top = 12.dp, end = 16.dp)
-                .glassSurface(tone = GlassTone.PANEL).padding(horizontal = 12.dp, vertical = 6.dp))
+                .glassSurface(10.dp, GlassTone.PANEL).padding(horizontal = 12.dp, vertical = 6.dp))
         }
         ps.fail?.let {
             Dialog(Modifier.align(Alignment.Center), "播放不了", it) {
@@ -271,8 +271,8 @@ fun PhonePlayer(r: Route.Player) {
                     }
                     Box(
                         Modifier
-                            .clip(RoundedCornerShape(50))
-                            .glassSurface(tone = GlassTone.CONTROL)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
                             .clickable {
                                 touch()
                                 ps.save()

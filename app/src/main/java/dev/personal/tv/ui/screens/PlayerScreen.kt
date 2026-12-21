@@ -585,9 +585,10 @@ private fun ControlButtons(
 ) {
     val nav = LocalNav.current
     Row(Modifier.fillMaxWidth().padding(top = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Focusable({ ps.togglePlay() }, Modifier.focusRequester(playReq), corner = 15.dp, scale = 1.07f, ring = false) { f ->
+        Focusable({ ps.togglePlay() }, Modifier.focusRequester(playReq), corner = 9.dp, scale = 1.05f, ring = false) { f ->
             Box(
-                Modifier.size(30.dp).then(if (f) Modifier.focusBubbleSurface(15.dp) else Modifier.glassSurface(15.dp, GlassTone.CONTROL)),
+                Modifier.size(32.dp)
+                    .then(if (f) Modifier.focusBubbleSurface(9.dp) else Modifier.background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(9.dp))),
                 contentAlignment = Alignment.Center,
             ) {
                 if (ps.playing) PauseGlyph(Modifier, 15.dp, if (f) Palette.Bg else Color.White)
@@ -611,14 +612,14 @@ private fun ControlButtons(
 
 @Composable
 private fun CtlChip(text: String, lit: Boolean = false, emphasized: Boolean = false, onClick: () -> Unit) {
-    Focusable(onClick, corner = 15.dp, scale = 1.045f, ring = false) { f ->
+    Focusable(onClick, corner = 9.dp, scale = 1.04f, ring = false) { f ->
         val surface = when {
-            f -> Modifier.focusBubbleSurface(15.dp)
-            emphasized -> Modifier.glassSurface(15.dp, GlassTone.LENS)
-            else -> Modifier.glassSurface(15.dp, GlassTone.CONTROL)
+            f -> Modifier.focusBubbleSurface(9.dp)
+            emphasized -> Modifier.background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(9.dp))
+            else -> Modifier.background(Color.White.copy(alpha = 0.09f), RoundedCornerShape(9.dp))
         }
         Row(
-            Modifier.heightIn(min = 30.dp).then(surface).padding(horizontal = 12.dp, vertical = 4.dp),
+            Modifier.heightIn(min = 32.dp).then(surface).padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             if (lit) Box(Modifier.size(5.dp).background(if (f) Palette.Bg else Palette.AccentSoft, CircleShape))

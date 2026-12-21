@@ -7,11 +7,11 @@ TV-first Jetpack Compose screens, modal overlays, and playback orchestration for
 ## Interface
 
 ### Top-Level Shell & Discovery Screens
-- `[MainScreen.kt:MainScreen]` `@Composable fun MainScreen()` — Shared top-level tab shell hosting `TopBar` and `SaveableStateProvider`-backed content for `Tab.HOME`, `Tab.FIND`, `Tab.WISH`, and `Tab.LIVE`.
+- `[MainScreen.kt:MainScreen]` `@Composable fun MainScreen()` — Shared top-level tab shell hosting the borderless minimal `TopBar` (plain typography + bottom active indicator when idle, `10dp` satin focus highlight) and `SaveableStateProvider`-backed content for `Tab.HOME`, `Tab.FIND`, `Tab.WISH`, and `Tab.LIVE`.
 - `[HomeScreen.kt:HomeScreen]` `@Composable fun HomeScreen(mem: FocusMemory)` — Home tab showing hero backdrop/metadata, empty-source onboarding banner, continue-watching row, and Douban hot titles row.
 - `[HomeScreen.kt:restText]` `internal fun restText(t: Title, p: Progress): String?` — Formats remaining-episode status text using cached line episodes or aired/total counts, returning `null` if non-episodic or indeterminable.
 - `[HomeScreen.kt:resumeTarget]` `internal fun resumeTarget(t: Title, p: Progress): Target?` — Computes the next/resume playback target via `Resume.target` and cached episodes from `Lines.ref`.
-- `[FindScreen.kt:FindScreen]` `@Composable fun FindScreen(mem: FocusMemory, embedded: Boolean = false)` — Douban browse/filter discovery screen with kind/sort chips, dropdown filters, infinite-scroll poster grid, and optional info panel.
+- `[FindScreen.kt:FindScreen]` `@Composable fun FindScreen(mem: FocusMemory, embedded: Boolean = false)` — Douban browse/filter discovery screen with borderless underlined kind tabs, borderless sort chips, borderless dropdown filters, infinite-scroll poster grid, and optional info panel.
 - `[FindScreen.kt:WishScreen]` `@Composable fun WishScreen(mem: FocusMemory)` — Local wishlist grid screen backed by `Store.wish` and `Catalog.get`.
 - `[FindScreen.kt:KINDS]`, `[FindScreen.kt:LISTS]`, `[FindScreen.kt:GENRES]`, `[FindScreen.kt:REGIONS]`, `[FindScreen.kt:YEARS]`, `[FindScreen.kt:SCORES]` — `internal val` ordered filter option lists and thresholds for Douban discovery.
 - `[FindScreen.kt:kindQuery]` `internal fun kindQuery(k: Kind): Pair<String, String?>` — Maps a `Kind` to its Douban browse type (`"movie"`/`"tv"`) and fixed tag.
