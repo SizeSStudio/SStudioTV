@@ -186,7 +186,26 @@ private fun ContinueCard(t: Title, p: Progress) {
         Box(
             Modifier.fillMaxWidth().height(124.dp).clip(RoundedCornerShape(10.dp))
                 .combinedClickable(
-                    onClick = { resumeTarget(t, p)?.let { nav.play(t.id, it.ep, it.name) } ?: nav.openDetail(t.id) },
+                    onClick = {
+                        val tg = resumeTarget(t, p)
+                        if (tg != null && !(p.finishedEp && !t.isEpisodic)) {
+                            nav.play(t.id, tg.ep, tg.name)
+                        } else {
+                            nav.showMenu(
+                                t,
+                                listOf(
+                                    MenuItem(if (t.isEpisodic) "重播${p.epText(t.name)}" else "重新播放") {
+                                        nav.play(t.id, p.ep, p.epName, resumeAtMs = 0L)
+                                    },
+                                    MenuItem("移出继续观看（没有下一集了）") {
+                                        Store.hideFromContinue(t.id)
+                                        nav.toast("已将《${t.name}》移出继续观看")
+                                    },
+                                    MenuItem("打开详情") { nav.openDetail(t.id) },
+                                ),
+                            )
+                        }
+                    },
                     onLongClick = {
                         nav.showMenu(
                             t, listOf(

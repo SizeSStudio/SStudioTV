@@ -166,9 +166,14 @@ class PlaySession(
     /** 连着自动放了好几集、很久没人按遥控器：停下来问一句「还在看吗」 */
     var askContinue by mutableStateOf(false)
         private set
+    /** 真正自然播完（STATE_ENDED）且没有下一集可连播：用于结束态引导移出继续观看或重播（播放进行中永不为 true） */
+    var endedFinal by mutableStateOf(false)
+        private set
+    /** 用户在结束态主动选择「移出继续观看并返回」后，释放播放器时禁止 save() 覆盖复活记录 */
+    private var skipSaveOnRelease = false
 
     /** 真的在出画面（含缓冲）：保持亮屏只看这个。播完、出错、停下来问的时候让电视自己进屏保 */
-    val awake get() = playing && (state == Player.STATE_READY || state == Player.STATE_BUFFERING) && fail == null && !askContinue
+    val awake get() = playing && (state == Player.STATE_READY || state == Player.STATE_BUFFERING) && fail == null && !askContinue && !endedFinal
 
     private var cfg: TvConfig? = null
     private var job: Job? = null
@@ -380,6 +385,8 @@ class PlaySession(
         fail = null
         loginLine = null
         askContinue = false
+        endedFinal = false
+        skipSaveOnRelease = false
         resumeMs = -1
         job = scope.launch { run(startMs, prefer, only, first) }
     }
@@ -589,10 +596,35 @@ class PlaySession(
     }
     fun seekBy(sec: Int) { seekTo(player.currentPosition + sec * 1000L) }
     fun seekTo(ms: Long) {
+        endedFinal = false
         val clamped = ms.coerceIn(0L, durMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
         player.seekTo(clamped)
         posMs = player.currentPosition
         if (phase == Phase.PLAY) wantMs = posMs
+    }
+
+    /** 结束态选择重播本集/本片：仍在当前媒体时直接归零秒重播，否则重新起播当前集 */
+    fun replayCurrent() {
+        endedFinal = false
+        skipSaveOnRelease = false
+        touch()
+        val l = line
+        if (l != null && player.playbackState != Player.STATE_IDLE && fail == null) {
+            player.seekTo(0L)
+            posMs = 0L
+            wantMs = 0L
+            player.play()
+        } else {
+            tried.clear()
+            start(ep, 0L, l?.key, first = l)
+        }
+    }
+
+    /** 结束态选择移出继续观看：清理首页记录并禁止 release() 时 save() 回写复活 */
+    fun removeContinueAndSuppressSave() {
+        endedFinal = false
+        skipSaveOnRelease = true
+        Store.hideFromContinue(t.id)
     }
     fun setPlayWhenReady(play: Boolean) {
         if (play != player.playWhenReady) togglePlay()
@@ -600,6 +632,7 @@ class PlaySession(
     fun setRate(r: Float) { speed = r; player.setPlaybackSpeed(r) }
 
     fun save() {
+        if (skipSaveOnRelease) return
         // 还没出画面（在找线路、解析、换的线路播不了）：线路不记（别把播不了的那条记成上次看的），
         // 同一集的记录只更新看到哪儿，换线没成功就退出来也不丢进度
         if (phase != Phase.PLAY) {
@@ -641,7 +674,10 @@ class PlaySession(
     private fun onEnded() {
         save()
         val next = nextName
-        if (!t.isEpisodic || next == null) return
+        if (!t.isEpisodic || next == null) {
+            endedFinal = true
+            return
+        }
         // 连着自动放了 3 集、或者 2 个半小时没按过遥控器（人睡着了、电视关了盒子没关）：停下来问一句
         if (autoPlays >= 3 || System.currentTimeMillis() - lastTouch > 150 * 60_000) { askContinue = true; return }
         autoPlays++

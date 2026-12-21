@@ -216,6 +216,33 @@ fun PhonePlayer(r: Route.Player) {
                 BigButton(height = 38.dp, onClick = { nav.back() }) { fg -> Tx("退出", 14.sp, fg, FontWeight.SemiBold) }
             }
         }
+        if (ps.endedFinal && ps.fail == null && !ps.askContinue) {
+            val head = when {
+                !t.isEpisodic -> "本片已播完"
+                t.airing -> "已播完最新一集"
+                else -> "已播完最后一集"
+            }
+            val body = when {
+                !t.isEpisodic -> "没有下一集了，是否移出「继续观看」？"
+                t.airing -> "已追到最新更新，可移出或保留等待更新。"
+                else -> "没有下一集了，是否移出「继续观看」？"
+            }
+            Dialog(Modifier.align(Alignment.Center), head, body) {
+                BigButton(
+                    height = 38.dp,
+                    primary = true,
+                    onClick = {
+                        ps.removeContinueAndSuppressSave()
+                        nav.toast("已移出继续观看")
+                        nav.back()
+                    },
+                ) { fg -> Tx("移出并返回", 13.5.sp, fg, FontWeight.SemiBold) }
+                BigButton(height = 38.dp, onClick = { ps.replayCurrent() }) { fg ->
+                    Tx(if (t.isEpisodic) "重播本集" else "重播本片", 13.5.sp, fg, FontWeight.SemiBold)
+                }
+                BigButton(height = 38.dp, onClick = { nav.back() }) { fg -> Tx("保留", 13.5.sp, fg, FontWeight.SemiBold) }
+            }
+        }
         gesture?.let {
             Tx(it, 17.sp, Color.White, FontWeight.Bold, modifier = Modifier.align(Alignment.Center).glassSurface(12.dp, GlassTone.PANEL).padding(horizontal = 18.dp, vertical = 10.dp))
         }

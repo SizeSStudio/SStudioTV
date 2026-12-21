@@ -149,13 +149,13 @@ fun PlayerScreen(r: Route.Player) {
     var preview by remember { mutableStateOf<Long?>(null) }
     var holding by remember { mutableStateOf(false) }
     fun cancelSeek() { gesture.cancel(); preview = null; holding = false }
-    val idle = !controls && !sheet && !strip && ps.fail == null
+    val idle = !controls && !sheet && !strip && ps.fail == null && !ps.endedFinal
     // 续播时 posMs 一开始就是上次的位置、playing 是 playWhenReady，都不能说明有画面；线路真起播了才算
     val hasPicture = ps.phase == PlaySession.Phase.PLAY
     val pos = (ps.posMs / 1000).toInt()
     val dur = (ps.durMs / 1000).toInt()
     val shownPos = preview?.let { (it / 1000).toInt() } ?: pos
-    val seekOk = hasPicture && ps.fail == null && !ps.askContinue && !sheet && !strip
+    val seekOk = hasPicture && ps.fail == null && !ps.askContinue && !ps.endedFinal && !sheet && !strip
     var mediaDown by remember { mutableStateOf<Key?>(null) }
 
     val catcher = remember { FocusRequester() }
@@ -185,7 +185,14 @@ fun PlayerScreen(r: Route.Player) {
     }
     LaunchedEffect(strip) { if (strip) { withFrameNanos { }; runCatching { epReq.requestFocus() } } }
 
-    BackHandler(enabled = !idle) {
+    LaunchedEffect(ps.endedFinal) {
+        if (ps.endedFinal) {
+            cancelSeek()
+            controls = false
+            strip = false
+        }
+    }
+    BackHandler(enabled = !idle && !ps.endedFinal) {
         when {
             gesture.active -> cancelSeek()
             sheet -> sheet = false
@@ -248,7 +255,7 @@ fun PlayerScreen(r: Route.Player) {
                     if (down && it.nativeKeyEvent.repeatCount == 0) mediaDown = Key.MediaPlayPause
                     else if (up && mediaDown == Key.MediaPlayPause) {
                         mediaDown = null
-                        if (ps.fail == null && !ps.askContinue) {
+                        if (ps.fail == null && !ps.askContinue && !ps.endedFinal) {
                             cancelSeek()
                             val wasPlaying = ps.playing
                             ps.togglePlay()
@@ -261,7 +268,7 @@ fun PlayerScreen(r: Route.Player) {
                     if (down && it.nativeKeyEvent.repeatCount == 0) mediaDown = Key.MediaPlay
                     else if (up && mediaDown == Key.MediaPlay) {
                         mediaDown = null
-                        if (ps.fail == null && !ps.askContinue && !ps.playing) {
+                        if (ps.fail == null && !ps.askContinue && !ps.endedFinal && !ps.playing) {
                             cancelSeek()
                             ps.togglePlay()
                         }
@@ -272,7 +279,7 @@ fun PlayerScreen(r: Route.Player) {
                     if (down && it.nativeKeyEvent.repeatCount == 0) mediaDown = Key.MediaPause
                     else if (up && mediaDown == Key.MediaPause) {
                         mediaDown = null
-                        if (ps.fail == null && !ps.askContinue && ps.playing) {
+                        if (ps.fail == null && !ps.askContinue && !ps.endedFinal && ps.playing) {
                             cancelSeek()
                             ps.togglePlay()
                             if (!sheet && !strip) controls = true
@@ -285,7 +292,7 @@ fun PlayerScreen(r: Route.Player) {
                     if (down && it.nativeKeyEvent.repeatCount == 0) mediaDown = Key.MediaNext
                     else if (up && mediaDown == Key.MediaNext) {
                         mediaDown = null
-                        if (ps.fail == null && !ps.askContinue && t.isEpisodic && ps.nextName != null) {
+                        if (ps.fail == null && !ps.askContinue && !ps.endedFinal && t.isEpisodic && ps.nextName != null) {
                             cancelSeek()
                             ps.playNext()
                         }
@@ -387,7 +394,55 @@ fun PlayerScreen(r: Route.Player) {
                 }
             }
         }
-        if (!ps.playing && ps.status == null && ps.fail == null && ps.posMs > 0) {
+        if (ps.endedFinal && ps.fail == null && !ps.askContinue && !sheet) {
+            val removeReq = remember { FocusRequester() }
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                delay(40)
+                runCatching { removeReq.requestFocus() }
+            }
+            val head = when {
+                !t.isEpisodic -> "本片已播完"
+                t.airing -> "已播完最新一集"
+                else -> "已播完最后一集"
+            }
+            val body = when {
+                !t.isEpisodic -> "没有下一集了，是否将它移出首页「继续观看」？"
+                t.airing -> "已追到最新更新，暂无下一集，可移出或保留等待更新。"
+                else -> "没有下一集了，是否将《${t.name}》移出首页「继续观看」？"
+            }
+            Column(
+                Modifier.align(Alignment.Center).width(500.dp).glassSurface(18.dp, GlassTone.PANEL).padding(24.dp),
+            ) {
+                T(head, 16.sp, Palette.T1, FontWeight.Bold)
+                T(body, 11.sp, Palette.T2, lines = 3, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp))
+                FlowRow(
+                    Modifier.padding(top = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PillButton(
+                        onClick = {
+                            ps.removeContinueAndSuppressSave()
+                            nav.toast("已移出继续观看")
+                            nav.back()
+                        },
+                        modifier = Modifier.focusRequester(removeReq),
+                        height = 34.dp,
+                        primary = true,
+                    ) { fg -> T("移出继续观看并返回", 12.sp, fg, FontWeight.SemiBold) }
+                    PillButton(
+                        onClick = { ps.replayCurrent() },
+                        height = 34.dp,
+                    ) { fg -> T(if (t.isEpisodic) "重播本集" else "重播本片", 12.sp, fg, FontWeight.SemiBold) }
+                    PillButton(
+                        onClick = { nav.back() },
+                        height = 34.dp,
+                    ) { fg -> T("保留并返回", 12.sp, fg, FontWeight.SemiBold) }
+                }
+            }
+        }
+        if (!ps.playing && ps.status == null && ps.fail == null && !ps.endedFinal && ps.posMs > 0) {
             PauseGlyph(Modifier.align(Alignment.Center), 40.dp)
         }
 
@@ -437,7 +492,7 @@ fun PlayerScreen(r: Route.Player) {
                 .focusable(),
         )
 
-        AnimatedVisibility(!idle && !sheet && ps.fail == null, enter = fadeIn(tween(200)), exit = fadeOut(tween(300))) {
+        AnimatedVisibility(!idle && !sheet && ps.fail == null && !ps.endedFinal, enter = fadeIn(tween(200)), exit = fadeOut(tween(300))) {
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize().drawWithCache {
                     val scrim = Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.55f), 0.22f to Color.Transparent, 0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.8f))

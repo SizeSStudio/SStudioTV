@@ -14,6 +14,16 @@ data class Target(val ep: Int, val name: String?, val resume: Boolean) {
     fun text(t: Title) = Eps.text(name, name?.let { Eps.number(it, t.name) } ?: ep, t.name)
 }
 
+/** 首页三选项浮层里第二项的交互类型 */
+enum class HomeSecondKind {
+    /** 存在下一集：点击直接从头起播下一集 */
+    NEXT_EPISODE,
+    /** 有观看记录且已无下一集（最后一集 / 单集完结 / 已追平最新 / 已看完电影）：点击进入移出继续观看确认引导 */
+    REMOVE_RECORD,
+    /** 不可用（无观看记录的热门卡片，或尚未看完的电影）：置灰不可聚焦 */
+    DISABLED,
+}
+
 /** 首页三选项浮层里的单个动作描述（纯逻辑模型，方便单元测试覆盖边界） */
 data class HomePlayOption(
     val label: String,
@@ -22,9 +32,12 @@ data class HomePlayOption(
     /** 显式起播位置（毫秒）；-1 表示交由播放器按记录处理 */
     val resumeAtMs: Long = -1L,
     val enabled: Boolean = true,
+    val kind: HomeSecondKind = if (enabled) HomeSecondKind.NEXT_EPISODE else HomeSecondKind.DISABLED,
+    /** 二次确认引导文案（仅 [HomeSecondKind.REMOVE_RECORD] 非空） */
+    val confirmMessage: String? = null,
 )
 
-/** 首页卡片按 OK 弹出的三选项：继续播 / 下一集 / 详情 */
+/** 首页卡片按 OK 弹出的三选项：继续播 / 下一集（或移出继续观看） / 详情 */
 data class HomeActions(
     val continueOption: HomePlayOption,
     val nextOption: HomePlayOption,
@@ -71,9 +84,12 @@ object Resume {
     }
 
     /**
-     * 构造首页三选项交互（继续播 / 下一集 / 详情）的完整状态：
-     * - 有历史进度时：「继续播」直达当前集上次进度（彻底播至末尾 <=5s 时重播本集）；「下一集」独立解析下一集并从头起播；
-     * - 无历史进度时（首页推荐/热门卡片）：「继续播」从头起播（电影直接播，剧集从第 1 集播），「下一集」明确禁用并给出原因。
+     * 构造首页三选项交互（继续播 / 下一集或移出继续观看 / 详情）的完整状态：
+     * - 无历史进度（首页推荐/热门卡片）：「继续播」从头起播，「下一集」保持禁用并说明原因（不显示移除记录）；
+     * - 有历史进度且存在下一集：「继续播」直达当前集上次进度，「下一集」独立从头起播下一集；
+     * - 有历史进度且无下一集：
+     *   - 剧集/综艺末集、单集作品、连载追平最新、或已看到片尾/看完的电影：第二项转为可聚焦的「移出继续观看」引导并附二次确认文案；
+     *   - 尚未看完的电影（!finishedEp）：第二项保持禁用「电影无分集」，避免看一半误导移除。
      */
     fun homeActions(
         t: Title,
@@ -104,6 +120,7 @@ object Resume {
                     subtitle = nextSub,
                     target = null,
                     enabled = false,
+                    kind = HomeSecondKind.DISABLED,
                 ),
                 detailSubtitle = detailSub,
             )
@@ -131,26 +148,53 @@ object Resume {
         )
 
         val next = nextEpisode(t, p, eps)
-        val nextOption = if (next != null) {
-            HomePlayOption(
+        val nextOption = when {
+            next != null -> HomePlayOption(
                 label = "下一集",
                 subtitle = "${next.text(t)} · 从头播放",
                 target = next,
                 resumeAtMs = 0L,
                 enabled = true,
+                kind = HomeSecondKind.NEXT_EPISODE,
             )
-        } else {
-            val reason = when {
-                !t.isEpisodic -> "电影无分集"
-                isSingleEpisode(t, eps) -> "单集作品"
-                t.airing -> "已追到最新更新"
-                else -> "已是最后一集"
-            }
-            HomePlayOption(
+            !t.isEpisodic && !p.finishedEp -> HomePlayOption(
                 label = "下一集",
-                subtitle = reason,
+                subtitle = "电影无分集",
                 target = null,
                 enabled = false,
+                kind = HomeSecondKind.DISABLED,
+            )
+            !t.isEpisodic -> HomePlayOption(
+                label = "移出继续观看",
+                subtitle = "电影已看完 · 没有下一集了",
+                target = null,
+                enabled = true,
+                kind = HomeSecondKind.REMOVE_RECORD,
+                confirmMessage = "《${t.name}》已看完，要将它移出首页「继续观看」吗？",
+            )
+            isSingleEpisode(t, eps) -> HomePlayOption(
+                label = "移出继续观看",
+                subtitle = "单集作品 · 没有下一集了",
+                target = null,
+                enabled = true,
+                kind = HomeSecondKind.REMOVE_RECORD,
+                confirmMessage = "《${t.name}》为单集作品，没有下一集了，要移除这条观看记录吗？",
+            )
+            t.airing -> HomePlayOption(
+                label = "移出继续观看",
+                subtitle = "已追到最新更新 · 暂无下一集",
+                target = null,
+                enabled = true,
+                kind = HomeSecondKind.REMOVE_RECORD,
+                confirmMessage = "《${t.name}》已追到最新一集，暂无下一集，要暂时移出「继续观看」吗？",
+            )
+            else -> HomePlayOption(
+                label = "移出继续观看",
+                subtitle = "已是最后一集 · 没有下一集了",
+                target = null,
+                enabled = true,
+                kind = HomeSecondKind.REMOVE_RECORD,
+                confirmMessage = "已到最后一集，没有下一集了，要移除这条观看记录吗？",
             )
         }
         return HomeActions(continueOption, nextOption, detailSub)
