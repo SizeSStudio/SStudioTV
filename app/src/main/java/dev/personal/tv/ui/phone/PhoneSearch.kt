@@ -110,7 +110,7 @@ fun PhoneSearch() {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Palette.T1)
             }
             Row(
-                Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.09f)).padding(horizontal = 14.dp),
+                Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.09f)).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Filled.Search, null, Modifier.size(18.dp), tint = Palette.T3)

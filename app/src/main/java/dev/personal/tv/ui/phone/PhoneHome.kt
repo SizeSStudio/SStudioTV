@@ -50,10 +50,8 @@ import dev.personal.tv.source.Sources
 import dev.personal.tv.ui.LocalNav
 import dev.personal.tv.ui.MenuItem
 import dev.personal.tv.ui.components.BadgeTone
-import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.Landscape
 import dev.personal.tv.ui.components.StatusBadge
-import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.screens.resumeTarget
 import dev.personal.tv.ui.theme.Palette
 import kotlinx.coroutines.launch
@@ -102,14 +100,14 @@ fun PhoneHome(goTab: (PTab) -> Unit) {
                             12.sp,
                             if (tv != null && tvOnline) Palette.PositiveSoft else Palette.T2,
                             FontWeight.Medium,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).glassSurface(tone = GlassTone.CONTROL)
-                                .clickable { nav.openTvRemote() }.padding(horizontal = 11.dp, vertical = 5.dp),
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.08f))
+                                .clickable { nav.openTvRemote() }.padding(horizontal = 10.dp, vertical = 5.dp),
                         )
                         Tx(
                             if (Sources.empty) "未添加片源" else Sources.name, 12.sp, if (Sources.empty) Palette.DangerSoft else Palette.T2,
                             FontWeight.Medium,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).glassSurface(tone = GlassTone.CONTROL)
-                                .clickable { nav.openSources() }.padding(horizontal = 11.dp, vertical = 5.dp),
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.08f))
+                                .clickable { nav.openSources() }.padding(horizontal = 10.dp, vertical = 5.dp),
                         )
                     }
                     SearchBox(Modifier.padding(top = 12.dp)) { nav.openSearch() }
@@ -167,7 +165,7 @@ fun PhoneHome(goTab: (PTab) -> Unit) {
 @Composable
 fun SearchBox(modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
-        modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.08f))
+        modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.08f))
             .clickable(onClick = onClick).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

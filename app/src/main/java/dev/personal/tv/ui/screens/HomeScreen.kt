@@ -176,11 +176,11 @@ fun HomeScreen(mem: FocusMemory) {
                 if (Sources.empty) Focusable(
                     onClick = { nav.openSources() },
                     modifier = Modifier.padding(start = Dimens.SafeH, bottom = 14.dp).remembered(mem, "onboard", isDefault = true),
-                    corner = 12.dp, scale = 1.03f, ring = false,
+                    corner = 10.dp, scale = 1.03f, ring = false,
                 ) { f ->
                     Row(
                         Modifier
-                            .then(if (f) Modifier.focusBubbleSurface(12.dp) else Modifier.glassSurface(12.dp, GlassTone.CONTROL, rimTint = Palette.PositiveSoft))
+                            .then(if (f) Modifier.focusBubbleSurface(10.dp) else Modifier.glassSurface(10.dp, GlassTone.CONTROL))
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -512,31 +512,31 @@ private fun HomeActionDialog(
     ) {
         TvScale {
             Box(
-                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)),
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.66f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(
                     Modifier
-                        .width(352.dp)
-                        .shadow(28.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = 0.6f), spotColor = Color.Black.copy(alpha = 0.7f))
-                        .glassSurface(20.dp, GlassTone.PANEL)
-                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                        .width(372.dp)
+                        .shadow(28.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black.copy(alpha = 0.6f), spotColor = Color.Black.copy(alpha = 0.72f))
+                        .glassSurface(18.dp, GlassTone.PANEL)
+                        .padding(horizontal = 20.dp, vertical = 22.dp),
                 ) {
                     if (confirmingRemove) {
-                        T(t.name, 11.sp, Palette.T3, FontWeight.Medium, lines = 1)
-                        T("移出继续观看？", 18.sp, Palette.T1, FontWeight.Bold, serif = true, modifier = Modifier.padding(top = 4.dp))
+                        T(t.name, 11.sp, Palette.T3, FontWeight.Medium, lines = 1, modifier = Modifier.padding(horizontal = 6.dp))
+                        T("移出继续观看？", 18.sp, Palette.T1, FontWeight.Bold, serif = true, modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp))
                         T(
-                            actions.nextOption.confirmMessage ?: "已到最后一集，没有下一集了，要移除这条观看记录吗？",
-                            11.sp, Palette.T2, lines = 3, lineHeight = 17.sp,
-                            modifier = Modifier.padding(top = 8.dp, bottom = 14.dp),
+                            actions.nextOption.confirmMessage ?: "已到最后一集，确认移出首页「继续观看」？",
+                            11.sp, Palette.T2, lines = 2, lineHeight = 17.sp,
+                            modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 7.dp, bottom = 14.dp),
                         )
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
-                        Spacer(Modifier.height(12.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp).height(1.dp).background(Color.White.copy(alpha = 0.07f)))
+                        Spacer(Modifier.height(10.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             HomeActionRow(
                                 icon = { tint -> Icon(Icons.Filled.Close, null, Modifier.size(15.dp), tint = tint) },
                                 label = "移除记录",
-                                subtitle = "从首页「继续观看」移出，可在详情页重看",
+                                subtitle = "移出首页列表，可随时在详情页重看",
                                 enabled = true,
                                 destructive = true,
                                 modifier = Modifier.focusRequester(confirmReq),
@@ -545,7 +545,7 @@ private fun HomeActionDialog(
                             HomeActionRow(
                                 icon = { tint -> Icon(Icons.Filled.PlayArrow, null, Modifier.size(16.dp), tint = tint) },
                                 label = "保留",
-                                subtitle = "留在「继续观看」列表，返回上一级选项",
+                                subtitle = "留在「继续观看」，返回上一级",
                                 enabled = true,
                                 onClick = {
                                     returnToRemove = true
@@ -554,7 +554,7 @@ private fun HomeActionDialog(
                             )
                         }
                         Row(
-                            Modifier.padding(top = 14.dp, start = 2.dp),
+                            Modifier.padding(top = 14.dp, start = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             Hint("↑↓", "选择", 9.sp)
@@ -562,7 +562,7 @@ private fun HomeActionDialog(
                             Hint("返回", "上一步", 9.sp)
                         }
                     } else {
-                        T(t.name, 18.sp, Palette.T1, FontWeight.Bold, serif = true, lines = 1)
+                        T(t.name, 18.sp, Palette.T1, FontWeight.Bold, serif = true, lines = 1, modifier = Modifier.padding(horizontal = 6.dp))
                         val meta = buildString {
                             if (p != null) {
                                 append(if (t.isEpisodic) p.epText(t.name) else "电影")
@@ -572,12 +572,12 @@ private fun HomeActionDialog(
                                 append(t.summary.ifBlank { t.kind.label })
                             }
                         }
-                        T(meta, 10.sp, Palette.T3, modifier = Modifier.padding(top = 3.dp, bottom = 12.dp))
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
-                        Spacer(Modifier.height(12.dp))
+                        T(meta, 10.sp, Palette.T3, modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 3.dp, bottom = 12.dp))
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp).height(1.dp).background(Color.White.copy(alpha = 0.07f)))
+                        Spacer(Modifier.height(10.dp))
 
                         val isRemoveGuide = actions.nextOption.kind == HomeSecondKind.REMOVE_RECORD
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             HomeActionRow(
                                 icon = { tint -> Icon(Icons.Filled.PlayArrow, null, Modifier.size(16.dp), tint = tint) },
                                 label = actions.continueOption.label,
@@ -615,7 +615,7 @@ private fun HomeActionDialog(
                         }
 
                         Row(
-                            Modifier.padding(top = 14.dp, start = 2.dp),
+                            Modifier.padding(top = 14.dp, start = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             Hint("↑↓", "切换", 9.sp)
@@ -661,6 +661,11 @@ private fun SkipNextGlyph(color: Color, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * tvOS / Apple TV Action Sheet 列表行：
+ * - 未聚焦态彻底去框去底，为干净的无边框列表行（破坏性操作仅用克制柔红文字与图标点缀，绝不画刺眼红框）；
+ * - 只有当前聚焦行浮起利落的 12dp 圆角丝光白卡片，避免「框中框」沉重感。
+ */
 @Composable
 private fun HomeActionRow(
     icon: @Composable (Color) -> Unit,
@@ -676,23 +681,19 @@ private fun HomeActionRow(
         Row(
             modifier
                 .fillMaxWidth()
-                .glassSurface(12.dp, GlassTone.SUBTLE)
-                .padding(horizontal = 14.dp, vertical = 11.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                Modifier.size(28.dp).background(Color.White.copy(alpha = 0.05f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                icon(Palette.T3.copy(alpha = 0.55f))
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                icon(Palette.T3.copy(alpha = 0.50f))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                T(label, 13.sp, Palette.T3.copy(alpha = 0.72f), FontWeight.SemiBold)
-                T(subtitle, 9.5.sp, Palette.T3.copy(alpha = 0.62f))
+                T(label, 13.sp, Palette.T3.copy(alpha = 0.65f), FontWeight.Medium)
+                T(subtitle, 9.5.sp, Palette.T3.copy(alpha = 0.55f))
             }
             disabledTag?.let {
-                StatusBadge(it, BadgeTone.NEUTRAL, fontSize = 8.sp, horizontalPadding = 6.dp, verticalPadding = 2.dp)
+                StatusBadge(it, BadgeTone.NEUTRAL, fontSize = 8.sp, horizontalPadding = 5.5.dp, verticalPadding = 1.5.dp)
             }
         }
         return
@@ -701,42 +702,24 @@ private fun HomeActionRow(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
         corner = 12.dp,
-        scale = 1.03f,
+        scale = 1.025f,
         ring = false,
     ) { f ->
-        val idleSurface = if (destructive) {
-            Modifier.glassSurface(12.dp, GlassTone.CONTROL, tint = Color(0xCC221517), rimTint = Palette.DangerSoft)
-        } else {
-            Modifier.glassSurface(12.dp, GlassTone.CONTROL)
-        }
         Row(
             Modifier
                 .fillMaxWidth()
-                .then(if (f) Modifier.focusBubbleSurface(12.dp) else idleSurface)
-                .padding(horizontal = 14.dp, vertical = 11.dp),
+                .then(if (f) Modifier.focusBubbleSurface(12.dp) else Modifier)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                Modifier
-                    .size(28.dp)
-                    .background(
-                        when {
-                            f && destructive -> Color(0x1FB91C1C)
-                            f -> Palette.Bg.copy(alpha = 0.10f)
-                            destructive -> Palette.DangerSoft.copy(alpha = 0.16f)
-                            else -> Color.White.copy(alpha = 0.10f)
-                        },
-                        CircleShape,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                 icon(
                     when {
-                        f && destructive -> Color(0xFF991B1B)
+                        f && destructive -> Color(0xFFB91C1C)
                         f -> Palette.Bg
                         destructive -> Palette.DangerSoft
-                        else -> Palette.T1
+                        else -> Palette.T1.copy(alpha = 0.85f)
                     },
                 )
             }
@@ -744,16 +727,16 @@ private fun HomeActionRow(
                 T(
                     label, 13.sp,
                     when {
-                        f && destructive -> Color(0xFF991B1B)
+                        f && destructive -> Color(0xFFB91C1C)
                         f -> Palette.Bg
                         destructive -> Palette.DangerSoft
                         else -> Palette.T1
                     },
-                    FontWeight.SemiBold,
+                    if (f) FontWeight.SemiBold else FontWeight.Medium,
                 )
                 T(subtitle, 9.5.sp, if (f) Palette.Bg.copy(alpha = 0.65f) else Palette.T2)
             }
-            T("›", 15.sp, if (f) Palette.Bg.copy(alpha = 0.7f) else Palette.T3)
+            T("›", 15.sp, if (f) Palette.Bg.copy(alpha = 0.7f) else Palette.T3.copy(alpha = 0.7f))
         }
     }
 }

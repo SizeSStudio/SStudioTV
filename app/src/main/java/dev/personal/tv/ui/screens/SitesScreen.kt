@@ -63,12 +63,10 @@ import dev.personal.tv.ui.LocalNav
 import dev.personal.tv.ui.components.Chip
 import dev.personal.tv.ui.components.FocusMemory
 import dev.personal.tv.ui.components.Focusable
-import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.PosterCell
 import dev.personal.tv.ui.components.T
 import dev.personal.tv.ui.components.TopAlignScroll
 import dev.personal.tv.ui.components.focusBubbleSurface
-import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.components.remembered
 import dev.personal.tv.ui.theme.Dimens
 import dev.personal.tv.ui.theme.Palette
@@ -270,22 +268,22 @@ fun SitesScreen(mem: FocusMemory) {
                 val classes = head.classes.orEmpty()
                 LazyRow(
                     Modifier.fillMaxWidth().heightIn(min = 32.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     contentPadding = PaddingValues(horizontal = 4.dp),
                 ) {
                     item(key = HOME) {
-                        Chip("首页", cls == HOME, { cls = HOME }, Modifier.remembered(mem, "cls:$HOME").then(if (cls == HOME) Modifier.focusRequester(clsReq) else Modifier), size = 11.sp, height = 25.dp, idleBg = Palette.Ghost)
+                        Chip("首页", cls == HOME, { cls = HOME }, Modifier.remembered(mem, "cls:$HOME").then(if (cls == HOME) Modifier.focusRequester(clsReq) else Modifier), size = 11.5.sp, height = 28.dp, corner = 8.dp, underline = true)
                     }
                     itemsIndexed(classes, key = { i, c -> "c:$i:${c.id}" }) { _, c ->
-                        Chip(c.name, cls == c.id, { cls = c.id }, Modifier.remembered(mem, "cls:${c.id}").then(if (cls == c.id) Modifier.focusRequester(clsReq) else Modifier), size = 11.sp, height = 25.dp, idleBg = Palette.Ghost)
+                        Chip(c.name, cls == c.id, { cls = c.id }, Modifier.remembered(mem, "cls:${c.id}").then(if (cls == c.id) Modifier.focusRequester(clsReq) else Modifier), size = 11.5.sp, height = 28.dp, corner = 8.dp, underline = true)
                     }
                 }
                 if (trail.isNotEmpty()) Row(
                     Modifier.padding(start = 4.dp, top = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Chip("‹ 返回上一层", false, { popFolder() }, Modifier.focusRequester(backReq), size = 10.5.sp, height = 25.dp, idleBg = Palette.Ghost)
+                    Chip("‹ 返回上一层", false, { popFolder() }, Modifier.focusRequester(backReq), size = 10.5.sp, height = 26.dp, corner = 8.dp, idleBg = Palette.Ghost)
                     T(trail.joinToString(" › ") { it.second }, 10.sp, Palette.T2)
                 }
                 val status = when {
@@ -339,21 +337,30 @@ fun SitesScreen(mem: FocusMemory) {
 @Composable
 private fun SiteItem(label: String, sub: String, on: Boolean, modifier: Modifier, onFocus: () -> Unit, onClick: () -> Unit) {
     Focusable(onClick, modifier.fillMaxWidth(), corner = 9.dp, scale = 1.02f, ring = false, onFocus = onFocus) { f ->
-        val fg = when { f -> Palette.Bg; on -> Palette.PositiveSoft; else -> Palette.T1 }
-        Column(
+        val fg = when { f -> Palette.Bg; on -> Palette.T1; else -> Palette.T2 }
+        Row(
             Modifier.fillMaxWidth().heightIn(min = 36.dp)
                 .then(
                     when {
                         f -> Modifier.focusBubbleSurface(9.dp)
-                        on -> Modifier.glassSurface(9.dp, GlassTone.LENS)
+                        on -> Modifier.background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(9.dp))
                         else -> Modifier
                     },
                 )
-                .padding(horizontal = 10.dp, vertical = 3.dp),
-            verticalArrangement = Arrangement.Center,
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            T(label, 11.5.sp, fg, if (on || f) FontWeight.SemiBold else FontWeight.Normal)
-            if (sub.isNotEmpty()) T(sub, 8.sp, if (f) Palette.Bg.copy(alpha = 0.6f) else Palette.T3)
+            Box(
+                Modifier
+                    .width(2.5.dp)
+                    .height(16.dp)
+                    .background(if (on && !f) Palette.T1 else Color.Transparent, RoundedCornerShape(1.5.dp)),
+            )
+            Column(verticalArrangement = Arrangement.Center) {
+                T(label, 11.5.sp, fg, if (on || f) FontWeight.SemiBold else FontWeight.Normal)
+                if (sub.isNotEmpty()) T(sub, 8.sp, if (f) Palette.Bg.copy(alpha = 0.6f) else Palette.T3)
+            }
         }
     }
 }

@@ -200,7 +200,7 @@ private fun PhoneToast(nav: Navigator) {
         ) {
             Tx(
                 last, 13.5.sp, Palette.T1, FontWeight.Medium, lines = 3,
-                modifier = Modifier.glassSurface(14.dp, GlassTone.PANEL).padding(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier.glassSurface(10.dp, GlassTone.PANEL).padding(horizontal = 16.dp, vertical = 9.dp),
             )
         }
     }

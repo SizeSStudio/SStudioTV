@@ -273,20 +273,20 @@ private fun History(mem: dev.personal.tv.ui.components.FocusMemory) {
     LazyRow(
         Modifier.padding(top = 4.dp, bottom = 6.dp),
         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(Prefs.searched, key = { it.id }) { h ->
             Focusable(
                 onClick = { Prefs.addSearched(h.id, h.name); nav.openDetail(h.id) },
                 modifier = Modifier.remembered(mem, "h:${h.id}"),
-                corner = 17.dp, scale = 1.05f, ring = false,
+                corner = 8.dp, scale = 1.04f, ring = false,
                 onMenu = { Prefs.removeSearched(h.id) },
             ) { f ->
                 T(
                     h.name, 11.5.sp, if (f) Palette.Bg else Palette.T1, FontWeight.Medium,
                     Modifier
-                        .then(if (f) Modifier.focusBubbleSurface(17.dp) else Modifier.glassSurface(17.dp, GlassTone.CONTROL))
-                        .padding(horizontal = 15.dp, vertical = 7.dp),
+                        .then(if (f) Modifier.focusBubbleSurface(8.dp) else Modifier.background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp)))
+                        .padding(horizontal = 13.dp, vertical = 6.dp),
                 )
             }
         }
@@ -294,13 +294,13 @@ private fun History(mem: dev.personal.tv.ui.components.FocusMemory) {
             Focusable(
                 onClick = { Prefs.clearSearched(); nav.toast("搜索记录清空了") },
                 modifier = Modifier.remembered(mem, "h:clear"),
-                corner = 17.dp, scale = 1.05f, ring = false,
+                corner = 8.dp, scale = 1.04f, ring = false,
             ) { f ->
                 T(
                     "清空", 11.5.sp, if (f) Palette.Bg else Palette.T3, FontWeight.Medium,
                     Modifier
-                        .then(if (f) Modifier.focusBubbleSurface(17.dp) else Modifier.glassSurface(17.dp, GlassTone.SUBTLE))
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                        .then(if (f) Modifier.focusBubbleSurface(8.dp) else Modifier.background(Color.White.copy(alpha = 0.045f), RoundedCornerShape(8.dp)))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
         }

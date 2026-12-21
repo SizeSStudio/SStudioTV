@@ -53,10 +53,8 @@ import androidx.compose.ui.unit.sp
 import dev.personal.tv.data.Store
 import dev.personal.tv.data.Title
 import dev.personal.tv.ui.components.BadgeTone
-import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.PosterArt
 import dev.personal.tv.ui.components.StatusBadge
-import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.theme.Palette
 
 /** 手机界面的颜色：底色、文字沿用电视的 [Palette]，卡片和分隔线另配 */
@@ -127,7 +125,7 @@ fun Section(title: String, sub: String? = null, modifier: Modifier = Modifier, a
     }
 }
 
-/** 选项胶囊 */
+/** 电影感无边框小圆角选项标签（8dp 圆角，去描边胶囊外壳） */
 @Composable
 fun Pill(
     text: String,
@@ -137,15 +135,15 @@ fun Pill(
     strong: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val surface = when {
-        selected && strong -> Modifier.background(Palette.FocusFill)
-        selected -> Modifier.glassSurface(tone = GlassTone.LENS)
-        else -> Modifier.glassSurface(tone = GlassTone.CONTROL)
+    val bg = when {
+        selected && strong -> Palette.FocusFill
+        selected -> Color.White.copy(alpha = 0.16f)
+        else -> Color.White.copy(alpha = 0.06f)
     }
     val fg = if (selected && strong) PC.Bg else if (selected) Palette.T1 else Palette.T2
     Row(
-        modifier.clip(RoundedCornerShape(50)).then(surface).clickable(onClick = onClick)
-            .height(32.dp).padding(horizontal = 13.dp),
+        modifier.clip(RoundedCornerShape(8.dp)).background(bg).clickable(onClick = onClick)
+            .height(32.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Tx(text, 13.sp, fg, if (selected) FontWeight.SemiBold else FontWeight.Medium)
@@ -242,7 +240,7 @@ fun PosterTile(
             }
             if (t.id in Store.wish) {
                 Box(
-                    Modifier.align(Alignment.TopEnd).padding(5.dp).size(19.dp).glassSurface(tone = GlassTone.BADGE),
+                    Modifier.align(Alignment.TopEnd).padding(5.dp).size(19.dp).background(Color(0xB810141C), RoundedCornerShape(5.dp)),
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Filled.Favorite, null, Modifier.size(11.dp), tint = Palette.AccentSoft) }
             }
