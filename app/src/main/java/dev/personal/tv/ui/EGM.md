@@ -20,7 +20,7 @@ Top-level navigation state machine (`Navigator`), sealed `Route` graph, shared p
 - `[AppNav.kt:Navigator.back]` and `[AppNav.kt:Navigator.castPlay]` invoke `onRouteRemoved(key)` and prune `memories` keys prefixed by the removed route so `SaveableStateHolder` and `FocusMemory` do not leak across remote `back`, `goHome()`, or cast replacements.
 - `[AppNav.kt:Navigator.castPlay]` replaces an existing top `Route.Player` in place rather than stacking multiple player routes.
 - `[AppNav.kt:Navigator.openPansFromPlayer]` replaces the top `Route.Player` keeping the same `n` (key) with updated episode/line/position before pushing `Route.Pans`, so returning resumes from the exact target.
-- `[AppNav.kt:AppNav]` bypasses `Crossfade(tween(220))` for full-screen playback routes (`Route.Player`, `Route.LivePlay`, `Route.LabPlay`) under `key(current.key)` so old and new `ExoPlayer` instances never overlap on hardware decoders.
+- `[AppNav.kt:AppNav]` bypasses `Crossfade(tween(220))` for full-screen playback routes (`Route.Player`, `Route.LivePlay`, `Route.LabPlay`) under `key(current.key)` so old and new `ExoPlayer` instances never overlap on hardware decoders, marks `UserInput.mark()` on root `KeyDown` events, and intercepts hardware `KEYCODE_SETTINGS` to jump directly to `Route.Settings` without duplicating it on the stack.
 - `[AppNav.kt:Navigator.back]` never pops below `stack.size == 1` (`Route.Main`) and marks the returning screen's `FocusMemory.pending = true`.
 
 ## Side Effects

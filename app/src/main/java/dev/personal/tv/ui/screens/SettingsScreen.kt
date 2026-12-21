@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,8 +37,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -76,6 +82,7 @@ import java.io.File
 /**
  * 设置：片源、播放、线路偏好（每个站点 默认 / 优先 / 不用）。
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SettingsScreen() {
     val nav = LocalNav.current
@@ -83,6 +90,16 @@ fun SettingsScreen() {
     val mem = nav.mem("settings")
     val first = remember { FocusRequester() }
     val linkQrReq = remember { FocusRequester() }
+    // 记住左栏最后离开的行，右栏按 ← 回来精准落回原位而非漂移到垂直最近的其它项
+    val leftReqs = remember { HashMap<String, FocusRequester>() }
+    var leftLastKey by remember { mutableStateOf("sources") }
+    fun leftMod(key: String, extra: Modifier = Modifier, isDefault: Boolean = false): Modifier {
+        val req = leftReqs.getOrPut(key) { FocusRequester() }
+        return extra
+            .focusRequester(req)
+            .onFocusChanged { if (it.hasFocus) leftLastKey = key }
+            .remembered(mem, key, isDefault = isDefault)
+    }
     var sites by remember { mutableStateOf<List<SiteCfg>?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
     val crashFile = remember(ctx) { File(ctx.filesDir, "last-crash.txt") }
@@ -109,26 +126,34 @@ fun SettingsScreen() {
         horizontalArrangement = Arrangement.spacedBy(36.dp),
     ) {
         // ---------------- 左：常规 ----------------
-        // 字放大以后一屏放不下：可以滚，焦点移过去自动滚到
-        Column(Modifier.width(330.dp).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // 字放大以后一屏放不下：可以滚，焦点移过去自动滚到；底部加柔和渐变消腰斩感并留出滚动底边距
+        Box(Modifier.width(330.dp).fillMaxHeight()) {
+        Column(
+            Modifier.fillMaxSize()
+                .focusProperties { enter = { leftReqs[leftLastKey] ?: first } }
+                .focusGroup()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             T("设置", 22.sp, weight = FontWeight.Bold, modifier = Modifier.padding(bottom = 14.dp, start = 12.dp))
             Section("片源")
             Row(
                 if (Sources.empty) "片源 · 还没有" else "片源 · ${Sources.name}",
                 sites?.let { s -> "${s.count { it.kind.supported && it.searchable && it.notVideo == null }} 个影视站能搜 · 添加、切换、删除" } ?: err ?: "加载中…",
-                Modifier.focusRequester(first).remembered(mem, "sources", isDefault = true),
+                leftMod("sources", Modifier.focusRequester(first), isDefault = true),
                 onClick = { nav.openSources() },
             ) { fg -> T("›", 16.sp, fg) }
             if (!Sources.empty) Row(
                 "网盘登录",
                 dev.personal.tv.source.PluginNotes.loginHint() ?: PanLogin.loggedIn().takeIf { it.isNotEmpty() }?.let { "已登录 ${it.joinToString("、")}" } ?: "夸克、UC、百度、115… 每家分开扫码登录",
-                Modifier.remembered(mem, "pans"),
+                leftMod("pans"),
                 onClick = { nav.openPans() },
             ) { fg -> T("›", 16.sp, fg) }
             if (Sources.list.size > 1) Row(
                 "跨片源补搜",
                 "当前片源没有、集数落后、画质差时，去其它片源的采集站补搜" + (sites?.count { dev.personal.tv.source.CrossSources.isCross(it) }?.takeIf { it > 0 }?.let { " · $it 个站" } ?: ""),
-                Modifier.remembered(mem, "searchAll"), onClick = { Prefs.searchAll = !Prefs.searchAll },
+                leftMod("searchAll"), onClick = { Prefs.searchAll = !Prefs.searchAll },
             ) { fg -> Toggle(Prefs.searchAll, onLight = fg == Palette.Bg) }
             Section("手机联动")
             Row(
@@ -141,7 +166,7 @@ fun SettingsScreen() {
                         "启动失败 · ${dev.personal.tv.link.TvLinkServer.startError}"
                     else -> "正在启动局域网服务…"
                 },
-                Modifier.remembered(mem, "tvlink"),
+                leftMod("tvlink"),
                 onClick = {
                     val next = !Prefs.tvLinkEnabled
                     Prefs.tvLinkEnabled = next
@@ -154,7 +179,7 @@ fun SettingsScreen() {
             if (Prefs.tvLinkEnabled) Row(
                 "扫码配对 / 连接信息",
                 dev.personal.tv.link.TvLinkServer.startError ?: dev.personal.tv.link.TvLinkServer.lastEvent ?: "查看配对二维码和 6 位配对码，仅同一局域网可用",
-                Modifier.focusRequester(linkQrReq).remembered(mem, "tvlink_qr"),
+                leftMod("tvlink_qr", Modifier.focusRequester(linkQrReq)),
                 onClick = {
                     scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                         if (!dev.personal.tv.link.TvLinkServer.running) dev.personal.tv.link.TvLinkServer.start(ctx.applicationContext)
@@ -164,28 +189,28 @@ fun SettingsScreen() {
                 },
             ) { fg -> T("›", 16.sp, fg) }
             Section("播放")
-            Row("自动换线路", "解析不出、播放出错或卡住 20 秒，自动换下一条", Modifier.remembered(mem, "auto"), onClick = { Prefs.autoLine = !Prefs.autoLine }) { fg ->
+            Row("自动换线路", "解析不出、播放出错或卡住 20 秒，自动换下一条", leftMod("auto"), onClick = { Prefs.autoLine = !Prefs.autoLine }) { fg ->
                 Toggle(Prefs.autoLine, onLight = fg == Palette.Bg)
             }
-            Row("夜间音量", "压缩响度差：爆炸声不炸，对白不小", Modifier.remembered(mem, "night"), onClick = { AudioFx.night = !AudioFx.night }) { fg ->
+            Row("夜间音量", "压缩响度差：爆炸声不炸，对白不小", leftMod("night"), onClick = { AudioFx.night = !AudioFx.night }) { fg ->
                 Toggle(AudioFx.night, onLight = fg == Palette.Bg)
             }
-            Row("预缓存", "播起来以后，后台把这集后面的部分和下一集存好，网慢也不卡；用流量时不存", Modifier.remembered(mem, "precache"), onClick = { Prefs.precache = !Prefs.precache }) { fg ->
+            Row("预缓存", "播起来以后，后台把这集后面的部分和下一集存好，网慢也不卡；用流量时不存", leftMod("precache"), onClick = { Prefs.precache = !Prefs.precache }) { fg ->
                 Toggle(Prefs.precache, onLight = fg == Palette.Bg)
             }
             Section("显示")
-            ScaleRow("文字大小", "整个界面的字", Prefs.textScale, Prefs.TEXT_RANGE, Prefs.textDefault, Modifier.remembered(mem, "text")) { Prefs.textScale = it }
-            ScaleRow("海报大小", "首页、找片、搜索、站点的海报", Prefs.posterScale, Prefs.POSTER_RANGE, Prefs.posterDefault, Modifier.remembered(mem, "poster")) { Prefs.posterScale = it }
+            ScaleRow("文字大小", "整个界面的字", Prefs.textScale, Prefs.TEXT_RANGE, Prefs.textDefault, leftMod("text")) { Prefs.textScale = it }
+            ScaleRow("海报大小", "首页、找片、搜索、站点的海报", Prefs.posterScale, Prefs.POSTER_RANGE, Prefs.posterDefault, leftMod("poster")) { Prefs.posterScale = it }
             Section("片库")
             Row(
                 if (SearchIndex.size > 0) "搜索索引 · ${SearchIndex.size} 部" else "搜索索引 · 按需加载",
                 SearchIndex.progress?.let { "正在建索引 $it 组，建完前也能搜" } ?: "打开搜索时自动载入本地片名索引，省内存不拖慢开机",
-                Modifier.remembered(mem, "index"), onClick = {},
+                leftMod("index"), onClick = {},
             ) { }
             Section("版本")
             Row(
                 "检查更新", dev.personal.tv.source.Updater.status,
-                Modifier.remembered(mem, "update"), onClick = { dev.personal.tv.source.Updater.act(ctx) },
+                leftMod("update"), onClick = { dev.personal.tv.source.Updater.act(ctx) },
             ) { fg -> T("›", 16.sp, fg) }
             dev.personal.tv.source.Updater.qr?.let {
                 QrImage(it, Modifier.padding(start = 12.dp, top = 6.dp).size(140.dp))
@@ -193,11 +218,16 @@ fun SettingsScreen() {
             if (crashText != null) Row(
                 "上次闪退日志",
                 crashText!!.lineSequence().firstOrNull().orEmpty().take(48) + " · 按 OK 查看",
-                Modifier.remembered(mem, "crash"),
+                leftMod("crash"),
                 onClick = { showCrash = true },
             ) { fg -> T("›", 16.sp, fg) }
             // 最后一行聚焦时下面留点空，第二行字不贴着屏幕边
             androidx.compose.foundation.layout.Spacer(Modifier.height(28.dp))
+        }
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(26.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Palette.Bg))),
+        )
         }
 
         // ---------------- 右：线路偏好 ----------------
@@ -213,7 +243,7 @@ fun SettingsScreen() {
                 else -> {
                     // 能用的在前；同类里保持配置里的顺序
                     val ordered = list.sortedBy { if (!(it.kind.supported && it.searchable)) 2 else if (it.notVideo != null) 1 else 0 }
-                    LazyColumn(Modifier.weight(1f)) {
+                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
                         itemsIndexed(ordered, key = { i, s -> "$i:${s.key}" }) { _, s -> SiteRow(s, Modifier.remembered(mem, "site:${s.key}")) }
                     }
                     Row(Modifier.padding(top = 8.dp, start = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -426,8 +456,8 @@ private fun ScaleRow(
     val keys = Modifier.onPreviewKeyEvent { e ->
         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
         when (e.key) {
-            Key.DirectionLeft -> { set(v - 0.05f); true }
-            Key.DirectionRight -> { set(v + 0.05f); true }
+            Key.DirectionLeft -> if (v <= range.start + 0.001f) false else { set(v - 0.05f); true }
+            Key.DirectionRight -> if (v >= range.endInclusive - 0.001f) false else { set(v + 0.05f); true }
             else -> false
         }
     }

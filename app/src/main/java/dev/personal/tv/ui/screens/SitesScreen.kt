@@ -262,8 +262,11 @@ fun SitesScreen(mem: FocusMemory) {
             if (site == null) FindScreen(mem, embedded = true)
             else {
                 // 第一排海报按上：系统的方向查找会越过分类这一排直接跳到标签栏，这里自己指过去
+                // 从左侧边栏靠下站点按右进入海报网格时：显式锚定第 1 张海报，避免跳过第一排落到第 2/3 排
                 val clsReq = remember { FocusRequester() }
                 val backReq = remember { FocusRequester() }
+                val firstPosterReq = remember { FocusRequester() }
+                var firstPosterAttached by remember(site.key, cls, folder) { mutableStateOf(false) }
                 var posterIdx by remember { mutableStateOf(-1) }
                 val classes = head.classes.orEmpty()
                 LazyRow(
@@ -301,20 +304,31 @@ fun SitesScreen(mem: FocusMemory) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(cols),
                         state = grid,
-                        modifier = Modifier.padding(top = 4.dp).fillMaxHeight().onPreviewKeyEvent { e ->
-                            if (e.type != KeyEventType.KeyDown || e.key != Key.DirectionUp || posterIdx !in 0 until cols) false
-                            else runCatching { (if (trail.isNotEmpty()) backReq else clsReq).requestFocus() }.isSuccess
-                        },
+                        modifier = Modifier.padding(top = 4.dp).fillMaxHeight()
+                            .focusProperties {
+                                enter = { if (firstPosterAttached) firstPosterReq else FocusRequester.Default }
+                            }
+                            .focusGroup()
+                            .onPreviewKeyEvent { e ->
+                                if (e.type != KeyEventType.KeyDown || e.key != Key.DirectionUp || posterIdx !in 0 until cols) false
+                                else runCatching { (if (trail.isNotEmpty()) backReq else clsReq).requestFocus() }.isSuccess
+                            },
                         contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = Dimens.SafeV),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         itemsIndexed(page.items, key = { i, it -> "$i:${it.id}" }) { i, t ->
+                            if (i == 0) {
+                                DisposableEffect(site.key, cls, folder, t.id) {
+                                    firstPosterAttached = true
+                                    onDispose { firstPosterAttached = false }
+                                }
+                            }
                             val dir = page.folders[t.id]
                             val act = page.actions[t.id]
                             PosterCell(
                                 t,
-                                focusModifier = Modifier.remembered(mem, "p:${t.id}"),
+                                focusModifier = Modifier.then(if (i == 0) Modifier.focusRequester(firstPosterReq) else Modifier).remembered(mem, "p:${t.id}"),
                                 onFocus = { posterIdx = i },
                                 onClick = {
                                     if (act != null) site?.let { st -> scope.launch { openAction(ctx, st, act, folder ?: cls.takeIf { it != HOME }) } }

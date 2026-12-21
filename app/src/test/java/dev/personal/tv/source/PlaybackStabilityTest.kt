@@ -86,15 +86,18 @@ class PlaybackStabilityTest {
         assertTrue(Lines.panLocked("优汐智1"))
         val set = LineSet("t1", "狂飙")
         val eps = listOf(Episode("第01集", "u1"), Episode("第02集", "u2"))
+        val directEps = listOf(Episode("第01集", "https://cdn.example/1.m3u8"), Episode("第02集", "https://cdn.example/2.m3u8"))
         set.lines.addAll(
             listOf(
                 PlayLine("wogg", "玩偶哥哥", "优汐智1", "狂飙", "", eps),
+                PlayLine("jp", "贱片秒播", "极速蓝光", "狂飙", "", directEps),
                 PlayLine("wogg", "玩偶哥哥", "夸父智2", "狂飙", "", eps),
                 PlayLine("wogg", "玩偶哥哥", "夸父原2", "狂飙", "", eps),
             ),
         )
         val ord = Lines.ordered(set, null, emptyList())
-        assertEquals(listOf("夸父原2", "夸父智2", "优汐智1"), ord.map { it.flag })
+        // 已确认登录的夸克原画/转码优先于普通采集直链，未登录优汐排最后
+        assertEquals(listOf("夸父原2", "夸父智2", "极速蓝光", "优汐智1"), ord.map { it.flag })
         PanLogin.resetForTest()
 
         // 4. 插件阻塞型扫码提示识别（排除正向有效提示）

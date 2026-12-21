@@ -46,6 +46,20 @@ import dev.personal.tv.ui.theme.Palette
 import kotlinx.coroutines.delay
 
 // ---------------------------------------------------------------------------
+// 用户按键时间戳：一旦用户主动按键，焦点记忆立即让位，不抢回焦点
+// ---------------------------------------------------------------------------
+
+object UserInput {
+    @Volatile
+    var lastKeyNanos: Long = 0L
+        private set
+
+    fun mark() {
+        lastKeyNanos = System.nanoTime()
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 焦点记忆：返回上一页时，焦点回到离开时那张卡片上
 // ---------------------------------------------------------------------------
 
@@ -77,15 +91,21 @@ fun Modifier.remembered(mem: FocusMemory, key: String, isDefault: Boolean = fals
             if (!mem.pending) return@LaunchedEffect
             val mine = mem.lastKey == key
             if (!mine && !isDefault) return@LaunchedEffect
+            val startedAt = System.nanoTime()
             if (!mine && mem.lastKey != null) delay(160) // 先让记住的那个元素抢
             // 刚启动时窗口拿到焦点会把焦点交给第一个可聚焦元素（标签栏），所以要确认真的拿到了，没拿到就再要一次
             var hadAt = 0L
             repeat(10) {
+                if (UserInput.lastKeyNanos > startedAt) {
+                    mem.pending = false
+                    return@LaunchedEffect
+                }
                 val now = withFrameNanos { it }
                 if (!mine && mem.restored) return@LaunchedEffect
                 if (!focused) {
                     // 拿到过之后又丢了：250ms 内多半是窗口抢走的，再要回来；再晚就是用户自己按的，不抢
                     if (hadAt != 0L && now - hadAt > 250_000_000L) { mem.pending = false; return@LaunchedEffect }
+                    if (UserInput.lastKeyNanos > startedAt) { mem.pending = false; return@LaunchedEffect }
                     runCatching { req.requestFocus() }
                 }
                 val t = withFrameNanos { it }

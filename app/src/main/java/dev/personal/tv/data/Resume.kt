@@ -42,6 +42,8 @@ data class HomeActions(
     val continueOption: HomePlayOption,
     val nextOption: HomePlayOption,
     val detailSubtitle: String,
+    /** 已看到片尾且存在下一集时，弹窗默认焦点落在「下一集」而非重放片尾 */
+    val defaultFocusNext: Boolean = false,
 )
 
 object Resume {
@@ -197,7 +199,12 @@ object Resume {
                 confirmMessage = "已到最后一集，确认移出首页「继续观看」？",
             )
         }
-        return HomeActions(continueOption, nextOption, detailSub)
+        return HomeActions(
+            continueOption = continueOption,
+            nextOption = nextOption,
+            detailSubtitle = detailSub,
+            defaultFocusNext = p.finishedEp && nextOption.kind == HomeSecondKind.NEXT_EPISODE,
+        )
     }
 
     private fun isSingleEpisode(t: Title, eps: List<Episode>?): Boolean {

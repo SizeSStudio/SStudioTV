@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -39,9 +41,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -92,6 +97,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** 直播标签：左边分组，右边频道。OK 全屏播放 */
+@kotlin.OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun LiveScreen(mem: FocusMemory) {
     val nav = LocalNav.current
@@ -100,6 +106,8 @@ fun LiveScreen(mem: FocusMemory) {
     var gi by rememberSaveable { mutableIntStateOf(0) }
     val groups = Live.groups
     if (gi >= groups.size) gi = 0
+    val activeGroupReq = remember { FocusRequester() }
+    var activeGroupAttached by remember(gi, groups.size) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().padding(start = Dimens.SafeH, end = Dimens.SafeH, top = 70.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -126,11 +134,25 @@ fun LiveScreen(mem: FocusMemory) {
             Live.sources.isEmpty() -> Empty("「${Sources.name}」没有直播源", "这个片源配置里没有 lives。可以在片源页换一个带直播的配置。", "管理片源") { nav.openSources() }
             groups.isEmpty() -> Empty("频道没加载出来", Live.error ?: "", "重试") { scope.launch { Live.load(force = true) } }
             else -> Row(Modifier.padding(top = 14.dp).fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                LazyColumn(Modifier.width(170.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = PaddingValues(bottom = Dimens.SafeV)) {
+                LazyColumn(
+                    Modifier.width(170.dp).fillMaxHeight()
+                        .focusProperties { enter = { if (activeGroupAttached) activeGroupReq else FocusRequester.Default } }
+                        .focusGroup(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    contentPadding = PaddingValues(bottom = Dimens.SafeV),
+                ) {
                     itemsIndexed(groups, key = { i, g -> "$i:${g.name}" }) { i, g ->
+                        if (i == gi) {
+                            DisposableEffect(gi) {
+                                activeGroupAttached = true
+                                onDispose { activeGroupAttached = false }
+                            }
+                        }
                         Focusable(
                             onClick = { gi = i },
-                            modifier = Modifier.fillMaxWidth().remembered(mem, "g:$i", isDefault = i == gi),
+                            modifier = Modifier.fillMaxWidth()
+                                .then(if (i == gi) Modifier.focusRequester(activeGroupReq) else Modifier)
+                                .remembered(mem, "g:$i", isDefault = i == gi),
                             corner = 9.dp, scale = 1.025f, ring = false,
                             onFocus = { gi = i },
                         ) { f ->
@@ -163,7 +185,7 @@ fun LiveScreen(mem: FocusMemory) {
                     itemsIndexed(g.channels, key = { i, c -> "$gi:$i:${c.name}" }) { i, c ->
                         Focusable(
                             onClick = { nav.playLive(gi, i) },
-                            modifier = Modifier.remembered(mem, "c:$gi:$i", isDefault = i == 0),
+                            modifier = Modifier.remembered(mem, "c:$gi:$i"),
                             corner = 10.dp, scale = 1.05f,
                         ) { f ->
                             Column(
@@ -299,7 +321,12 @@ fun LivePlayer(r: Route.LivePlay) {
     }
     // 按主页键、进屏保：直播停掉（不在后台出声、不白跑流量），回来重新连当前台
     OnAppHidden(onHide = { player.stop() }, onShow = { tune() })
-    LaunchedEffect(Unit) { delay(50); runCatching { focus.requestFocus() } }
+    LaunchedEffect(overlay) {
+        if (!overlay) {
+            withFrameNanos { }
+            runCatching { focus.requestFocus() }
+        }
+    }
     // 4 个小时没按过遥控器：多半是电视关了、盒子没关，停掉别白跑流量、别一直亮屏
     LaunchedEffect(lastKey) {
         delay(4 * 3600_000L)
@@ -308,27 +335,31 @@ fun LivePlayer(r: Route.LivePlay) {
         status = "已经 4 个小时没操作，停播了。按 OK 继续看"
     }
     LaunchedEffect(banner) { showBanner = true; delay(4000); showBanner = false }
-    BackHandler(enabled = overlay) { overlay = false; runCatching { focus.requestFocus() } }
+    BackHandler(enabled = overlay) { overlay = false }
 
     Box(
         Modifier.fillMaxSize().background(Color.Black)
-            .onPreviewKeyEvent { lastKey = System.currentTimeMillis(); false }
-            .focusRequester(focus)
-            .onKeyEvent { e ->
-                if (overlay || e.type != KeyEventType.KeyDown) return@onKeyEvent false
-                if (asleep && e.key in listOf(Key.DirectionCenter, Key.Enter)) { tune(); return@onKeyEvent true }
-                when (e.key) {
-                    Key.DirectionUp, Key.ChannelUp -> move(-1)
-                    Key.DirectionDown, Key.ChannelDown -> move(1)
-                    Key.DirectionLeft -> signal(-1)
-                    Key.DirectionRight -> signal(1)
-                    Key.DirectionCenter, Key.Enter, Key.Menu -> overlay = true
-                    else -> return@onKeyEvent false
-                }
-                true
-            }
-            .focusable(),
+            .onPreviewKeyEvent { lastKey = System.currentTimeMillis(); false },
     ) {
+        // 独立 1dp 兄弟 catcher（overlay 展开时禁用 canFocus），防止 Compose 子焦点退出截获第一次 Back
+        Box(
+            Modifier.size(1.dp).focusRequester(focus)
+                .focusProperties { canFocus = !overlay }
+                .onKeyEvent { e ->
+                    if (overlay || e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    if (asleep && e.key in listOf(Key.DirectionCenter, Key.Enter)) { tune(); return@onKeyEvent true }
+                    when (e.key) {
+                        Key.DirectionUp, Key.ChannelUp -> move(-1)
+                        Key.DirectionDown, Key.ChannelDown -> move(1)
+                        Key.DirectionLeft -> signal(-1)
+                        Key.DirectionRight -> signal(1)
+                        Key.DirectionCenter, Key.Enter, Key.Menu -> overlay = true
+                        else -> return@onKeyEvent false
+                    }
+                    true
+                }
+                .focusable(),
+        )
         AndroidView(
             factory = {
                 PlayerView(it).apply {
@@ -366,7 +397,6 @@ fun LivePlayer(r: Route.LivePlay) {
         if (overlay) ChannelPicker(gi, ci) { g, c ->
             overlay = false
             if (g != gi || c != ci) { gi = g; ci = c; ui = 0; tune() }
-            runCatching { focus.requestFocus() }
         }
     }
 }
@@ -388,20 +418,39 @@ internal fun why(e: PlaybackException): String {
 }
 
 /** 播放中的频道列表：左分组右频道，当前频道默认聚焦 */
+@kotlin.OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun ChannelPicker(curG: Int, curC: Int, onPick: (Int, Int) -> Unit) {
     val groups = Live.groups
     var g by remember { mutableIntStateOf(curG) }
     val cur = remember { FocusRequester() }
+    val activeGroupReq = remember { FocusRequester() }
+    var activeGroupAttached by remember(g) { mutableStateOf(false) }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (curC - 3).coerceAtLeast(0))
+    LaunchedEffect(g) {
+        if (g != curG) listState.scrollToItem(0)
+    }
     Row(
         Modifier.fillMaxHeight().width(470.dp).glassDrawer().padding(vertical = 30.dp, horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        LazyColumn(Modifier.width(150.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        LazyColumn(
+            Modifier.width(150.dp).fillMaxHeight()
+                .focusProperties { enter = { if (activeGroupAttached) activeGroupReq else FocusRequester.Default } }
+                .focusGroup(),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             itemsIndexed(groups) { i, grp ->
+                if (i == g) {
+                    DisposableEffect(g) {
+                        activeGroupAttached = true
+                        onDispose { activeGroupAttached = false }
+                    }
+                }
                 Focusable(
-                    onClick = { g = i }, modifier = Modifier.fillMaxWidth(), corner = 9.dp, scale = 1.03f, ring = false, onFocus = { g = i },
+                    onClick = { g = i },
+                    modifier = Modifier.fillMaxWidth().then(if (i == g) Modifier.focusRequester(activeGroupReq) else Modifier),
+                    corner = 9.dp, scale = 1.03f, ring = false, onFocus = { g = i },
                 ) { f ->
                     Box(
                         Modifier.fillMaxWidth().heightIn(min = 34.dp)

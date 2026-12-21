@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -174,7 +175,7 @@ fun PansScreen() {
                 "网盘类线路要先登录对应的网盘才能播，没登录会提示「请先去配置中心登录」。登录信息只存在这台电视的插件里。",
                 11.sp, Palette.T2, lines = 2, modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 12.dp),
             )
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 items(PanLogin.all, key = { it.key }) { p ->
                     val on = p.on(status) && !p.expired(status)
                     val st = p.status(status)

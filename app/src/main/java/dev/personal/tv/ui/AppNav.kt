@@ -36,6 +36,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,6 +52,7 @@ import dev.personal.tv.ui.components.Focusable
 import dev.personal.tv.ui.components.FocusMemory
 import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.T
+import dev.personal.tv.ui.components.UserInput
 import dev.personal.tv.ui.components.focusBubbleSurface
 import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.screens.DetailScreen
@@ -186,7 +190,12 @@ class Navigator {
     fun clearToast() { toast = null }
 
     /** 海报上的通用菜单：打开详情 / 找类似 / 想看 / 不感兴趣（已配对电视时附加投屏入口） */
-    fun posterMenu(t: Title, extra: List<MenuItem> = emptyList()) {
+    fun posterMenu(
+        t: Title,
+        extra: List<MenuItem> = emptyList(),
+        onWishRemoved: (() -> Unit)? = null,
+        onHidden: (() -> Unit)? = null,
+    ) {
         val wished = t.id in Store.wish
         val castItem = if (dev.personal.tv.link.TvLinkClient.activeTv != null) {
             listOf(
@@ -212,10 +221,12 @@ class Navigator {
                 MenuItem("找类似") { openDetail(t.id, similar = true) },
                 MenuItem(if (wished) "移出想看" else "加入想看") {
                     Store.toggleWish(t.id)
+                    if (wished) onWishRemoved?.invoke()
                     toast(if (wished) "已移出想看" else "已加入想看 · 只存在本机")
                 },
             ) + castItem + extra + MenuItem("不感兴趣") {
                 Store.hide(t.id)
+                onHidden?.invoke()
                 toast("不会再推荐《${t.name}》")
             },
         )
@@ -234,7 +245,23 @@ fun AppNav() {
             nav.back()
         }
         // Compose 1.7 在电视上默认用「居中跟随」滚动，这里统一换成「离边缘留白、不多滚」
-        EdgeScroll(40.dp) { Box(Modifier.fillMaxSize()) {
+        EdgeScroll(40.dp) {
+            Box(
+                Modifier.fillMaxSize().onPreviewKeyEvent {
+                    if (it.type == KeyEventType.KeyDown) {
+                        UserInput.mark()
+                        // 物理遥控器自带「设置」键：全局一键直达设置页（已在设置页则不重复入栈）
+                        if (it.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_SETTINGS && it.nativeKeyEvent.repeatCount == 0) {
+                            if (nav.stack.lastOrNull() != Route.Settings) {
+                                nav.closeMenu()
+                                nav.openSettings()
+                            }
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                    false
+                },
+            ) {
             val current = nav.stack.last()
             // 全屏播放页不走 Crossfade，防止投屏换片或退页时新旧两个 ExoPlayer 重叠 220ms 抢低配盒子的 4K 硬解实例
             if (current is Route.Player || current is Route.LivePlay || current is Route.LabPlay) {
@@ -267,7 +294,8 @@ fun AppNav() {
                 }
             }
             ToastHost(nav)
-        } }
+            }
+        }
         nav.menu?.let { (t, items) -> ContextMenu(t, items, nav) }
     }
 }

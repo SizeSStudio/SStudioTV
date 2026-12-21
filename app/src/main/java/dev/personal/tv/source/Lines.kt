@@ -59,6 +59,7 @@ class LineSet(val titleId: String, val title: String = "") {
     val lines = mutableStateListOf<PlayLine>()
     var searched by mutableIntStateOf(0)
     var total by mutableIntStateOf(0)
+    var crossSearching by mutableStateOf(false)
     var done by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     val at = System.currentTimeMillis()
@@ -220,8 +221,8 @@ object Lines {
     }
 
     /**
-     * 播放时的尝试顺序：手动选过的、继续观看时上次看的那条 → 设置里「优先」的站点（按排名）→ 上次能播的 → 直链 → 普通网页 → VIP 网页（要解析接口）。
-     * 播放失败过的排到后面。
+     * 播放时的尝试顺序：手动选过的、继续观看时上次看的那条 → 设置里「优先」的站点（按排名）→ 上次能播的 → 已登录网盘原画/4K → 直链 → 普通网页 → VIP 网页（要解析接口）。
+     * 播放失败过的与未登录网盘排到后面。
      */
     fun ordered(set: LineSet, prefer: String?, vipFlags: List<String>, pinned: Boolean = false): List<PlayLine> {
         val origin = SourceSearch.origin(set.titleId)?.siteKey
@@ -237,12 +238,24 @@ object Lines {
                 // 站点资料跟豆瓣对得上的先试；没资料的可能是同名的另一部
                 .thenByDescending { it.key in set.sure }
                 .thenByDescending { it.key == prefer }
-                .thenBy { if (it.direct) 0 else if (it.flag in vipFlags) 2 else 1 }
+                // 已确认登录的网盘线路（无水印原画/4K）优先于普通采集直链
+                .thenBy {
+                    when {
+                        panUnlocked(it.flag, it.siteKey) -> 0
+                        it.direct -> 1
+                        it.flag in vipFlags -> 3
+                        else -> 2
+                    }
+                }
                 // 同站点/同类型线路优先选原画/4K（如 夸父原 > 夸父智）
                 .thenByDescending { quality(it) }
                 .thenByDescending { it.episodes.size },
         )
     }
+
+    /** 是否为已确认登录/解锁的网盘线路 */
+    fun panUnlocked(flag: String, siteKey: String? = null): Boolean =
+        panOf(flag) != null && !panLocked(flag, siteKey)
 
     /**
      * 选集按这条线路显示：正片最全的（综艺有的站有加更、上下期，有的站没有；夹了上百条花絮、纯享的不算多），一样多时上次播的那条优先。
@@ -367,8 +380,8 @@ object Lines {
                 if (e != t) { Catalog.putSource(listOf(e)); t = e }
             }
             set.searched = 1
-            // 不是影视站（B站、音乐、网盘搜索…）的东西，别的站按名字也配不上，不去白搜
-            if (s.notVideo != null && set.lines.isNotEmpty()) {
+            // 从具体站点直达的片目（短剧、B站、站内专有片等）：来源站已直接返回可用线路，立即可播，不再白扫全网百余站耗时 50+ 秒
+            if (set.lines.isNotEmpty()) {
                 set.done = true
                 Log.i(TAG, "${t.name} · 站点「${s.name}」${set.lines.size} 条 · ${System.currentTimeMillis() - t0}ms")
                 return
@@ -415,8 +428,13 @@ object Lines {
             if (own.isActive && baseLines(set).isNotEmpty()) own.join()
             val why = needMore(t, set) ?: return@coroutineScope
             Log.i(TAG, "${t.name} · 补搜其它片源 ${cross.size} 站：$why")
+            set.crossSearching = true
             set.total += cross.size
-            withTimeoutOrNull(30_000) { run(cross) { l, sure -> worth(t, set, l, sure) } }
+            try {
+                withTimeoutOrNull(30_000) { run(cross) { l, sure -> worth(t, set, l, sure) } }
+            } finally {
+                set.crossSearching = false
+            }
         }
         if (set.lines.isEmpty() && originErr != null) set.error = "「${SourceSearch.siteLabel(origin!!.first.name)}」打不开这部：$originErr"
         // 一条都没搜到、又是网络的问题：说网络不通，别说「站点里都没有」；有 error 下次进来马上重搜
