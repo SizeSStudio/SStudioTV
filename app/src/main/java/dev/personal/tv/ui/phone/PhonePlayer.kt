@@ -84,7 +84,6 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import dev.personal.tv.data.Catalog
 import dev.personal.tv.data.Prefs
-import dev.personal.tv.data.Progress
 import dev.personal.tv.source.Eps
 import dev.personal.tv.source.Lines
 import dev.personal.tv.source.PlayLine
@@ -157,12 +156,6 @@ fun PhonePlayer(r: Route.Player) {
 
     val pos = ((dragPos?.toLong() ?: ps.posMs) / 1000).toInt()
     val dur = (ps.durMs / 1000).toInt()
-    var nextDismissedFor by remember { mutableStateOf<String?>(null) }
-    val epKey = "${ps.ep}|${ps.epName}"
-    val nextEpName = if (t.isEpisodic) ps.nextName else null
-    val showNextPrompt = !locked && panel == null && ps.fail == null && !ps.askContinue &&
-        ps.phase == PlaySession.Phase.PLAY && nextEpName != null && nextDismissedFor != epKey &&
-        Progress.inEndingPrompt(pos, dur)
     fun touch() { ps.touch(); poke = System.nanoTime() }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -207,36 +200,6 @@ fun PhonePlayer(r: Route.Player) {
             Tx(it, 12.sp, Palette.T1, modifier = Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.displayCutout).padding(top = 12.dp, end = 16.dp)
                 .glassSurface(tone = GlassTone.PANEL).padding(horizontal = 12.dp, vertical = 6.dp))
         }
-        // 片尾悬浮玻璃「下一集」按钮：一键切集，不打断画面
-        AnimatedVisibility(
-            showNextPrompt,
-            Modifier.align(Alignment.BottomEnd).windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(end = 18.dp, bottom = if (controls) 92.dp else 22.dp),
-            enter = fadeIn(tween(200)) + slideInHorizontally(tween(240)) { it / 3 },
-            exit = fadeOut(tween(160)),
-        ) {
-            val n = nextEpName ?: return@AnimatedVisibility
-            val rem = (dur - pos).coerceAtLeast(1)
-            Row(
-                Modifier.glassSurface(20.dp, GlassTone.PANEL).padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Column(Modifier.clickable { ps.playNext(); touch() }, verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Tx("即将播完 · 剩 ${fmtTime(rem)}", 10.5.sp, Palette.T2)
-                    Tx("下一集 · ${ps.nextText(n)}", 13.5.sp, Palette.T1, FontWeight.Bold)
-                }
-                Box(
-                    Modifier.clip(RoundedCornerShape(14.dp)).background(Color.White)
-                        .clickable { ps.playNext(); touch() }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                ) { Tx("立即播", 12.sp, PC.Bg, FontWeight.SemiBold) }
-                Box(
-                    Modifier.size(28.dp).clip(CircleShape).clickable { nextDismissedFor = epKey },
-                    contentAlignment = Alignment.Center,
-                ) { Tx("×", 16.sp, Palette.T2) }
-            }
-        }
         ps.fail?.let {
             Dialog(Modifier.align(Alignment.Center), "播放不了", it) {
                 BigButton(height = 38.dp, primary = true, onClick = { ps.retry() }) { fg -> Tx("重试", 14.sp, fg, FontWeight.SemiBold) }
@@ -251,6 +214,33 @@ fun PhonePlayer(r: Route.Player) {
             Dialog(Modifier.align(Alignment.Center), "还在看吗？", "已经连着自动放了好几集，先停在这里。") {
                 BigButton(height = 38.dp, primary = true, onClick = { ps.keepWatching() }) { fg -> Tx("放下一集", 14.sp, fg, FontWeight.SemiBold) }
                 BigButton(height = 38.dp, onClick = { nav.back() }) { fg -> Tx("退出", 14.sp, fg, FontWeight.SemiBold) }
+            }
+        }
+        if (ps.endedFinal && ps.fail == null && !ps.askContinue) {
+            val head = when {
+                !t.isEpisodic -> "本片已播完"
+                t.airing -> "已播完最新一集"
+                else -> "已播完最后一集"
+            }
+            val body = when {
+                !t.isEpisodic -> "没有下一集了，是否移出「继续观看」？"
+                t.airing -> "已追到最新更新，可移出或保留等待更新。"
+                else -> "没有下一集了，是否移出「继续观看」？"
+            }
+            Dialog(Modifier.align(Alignment.Center), head, body) {
+                BigButton(
+                    height = 38.dp,
+                    primary = true,
+                    onClick = {
+                        ps.removeContinueAndSuppressSave()
+                        nav.toast("已移出继续观看")
+                        nav.back()
+                    },
+                ) { fg -> Tx("移出并返回", 13.5.sp, fg, FontWeight.SemiBold) }
+                BigButton(height = 38.dp, onClick = { ps.replayCurrent() }) { fg ->
+                    Tx(if (t.isEpisodic) "重播本集" else "重播本片", 13.5.sp, fg, FontWeight.SemiBold)
+                }
+                BigButton(height = 38.dp, onClick = { nav.back() }) { fg -> Tx("保留", 13.5.sp, fg, FontWeight.SemiBold) }
             }
         }
         gesture?.let {

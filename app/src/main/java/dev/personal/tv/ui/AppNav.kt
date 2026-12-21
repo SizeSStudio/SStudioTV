@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -43,10 +44,12 @@ import androidx.compose.ui.window.DialogProperties
 import dev.personal.tv.data.Store
 import dev.personal.tv.data.Title
 import dev.personal.tv.ui.components.EdgeScroll
+import dev.personal.tv.ui.components.FloatingBubble
 import dev.personal.tv.ui.components.Focusable
 import dev.personal.tv.ui.components.FocusMemory
 import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.T
+import dev.personal.tv.ui.components.focusBubbleSurface
 import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.screens.DetailScreen
 import dev.personal.tv.ui.screens.MainScreen
@@ -283,11 +286,7 @@ private fun ToastHost(nav: Navigator) {
             enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
             exit = fadeOut(tween(220)) + slideOutVertically(tween(220)) { it / 2 },
         ) {
-            T(
-                last, 11.sp, Palette.T1,
-                modifier = Modifier.glassSurface(tone = GlassTone.PANEL)
-                    .padding(horizontal = 18.dp, vertical = 9.dp),
-            )
+            FloatingBubble(last)
         }
     }
 }
@@ -296,24 +295,37 @@ private fun ToastHost(nav: Navigator) {
 private fun ContextMenu(t: Title, items: List<MenuItem>, nav: Navigator) {
     val first = remember { FocusRequester() }
     Dialog(onDismissRequest = nav::closeMenu, properties = DialogProperties(usePlatformDefaultWidth = false)) { TvScale {
-        Column(
-            Modifier.width(268.dp).glassSurface(16.dp, GlassTone.PANEL).padding(horizontal = 16.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.52f)),
+            contentAlignment = Alignment.Center,
         ) {
-            T(t.name, 17.sp, weight = FontWeight.Bold, serif = true, modifier = Modifier.padding(start = 10.dp))
-            T(t.summary, 10.sp, Palette.T3, modifier = Modifier.padding(start = 10.dp, bottom = 10.dp))
-            items.forEachIndexed { i, item ->
-                Focusable(
-                    onClick = { nav.closeMenu(); item.action() },
-                    modifier = Modifier.fillMaxWidth().then(if (i == 0) Modifier.focusRequester(first) else Modifier),
-                    corner = 9.dp, scale = 1.03f, ring = false,
-                ) { f ->
-                    Box(
-                        Modifier.fillMaxWidth().height(38.dp).background(if (f) Color.White else Color.Transparent)
-                            .padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        T(item.label, 12.5.sp, if (f) Palette.Bg else Palette.T1, if (f) FontWeight.SemiBold else FontWeight.Normal)
+            Column(
+                Modifier
+                    .width(284.dp)
+                    .shadow(26.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black.copy(alpha = 0.55f), spotColor = Color.Black.copy(alpha = 0.65f))
+                    .glassSurface(18.dp, GlassTone.PANEL)
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                T(t.name, 17.sp, weight = FontWeight.Bold, serif = true, modifier = Modifier.padding(start = 10.dp))
+                T(t.summary, 10.sp, Palette.T3, modifier = Modifier.padding(start = 10.dp, bottom = 8.dp))
+                Box(Modifier.fillMaxWidth().padding(bottom = 4.dp).height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+                items.forEachIndexed { i, item ->
+                    Focusable(
+                        onClick = { nav.closeMenu(); item.action() },
+                        modifier = Modifier.fillMaxWidth().then(if (i == 0) Modifier.focusRequester(first) else Modifier),
+                        corner = 10.dp, scale = 1.03f, ring = false,
+                    ) { f ->
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(38.dp)
+                                .then(if (f) Modifier.focusBubbleSurface(10.dp) else Modifier)
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            T(item.label, 12.5.sp, if (f) Palette.Bg else Palette.T1, if (f) FontWeight.SemiBold else FontWeight.Medium)
+                        }
                     }
                 }
             }

@@ -46,9 +46,14 @@ import dev.personal.tv.source.PluginPortal
 import dev.personal.tv.source.Sources
 import dev.personal.tv.spider.PluginSettingsActivity
 import dev.personal.tv.ui.LocalNav
+import dev.personal.tv.ui.components.BadgeTone
 import dev.personal.tv.ui.components.Focusable
+import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.Hint
+import dev.personal.tv.ui.components.StatusBadge
 import dev.personal.tv.ui.components.T
+import dev.personal.tv.ui.components.focusBubbleSurface
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.components.remembered
 import dev.personal.tv.ui.theme.Dimens
 import dev.personal.tv.ui.theme.Palette
@@ -203,15 +208,12 @@ fun PansScreen() {
                         },
                     ) { fg ->
                         if (status != null) {
-                            val (label, bg) = when {
-                                p.expired(status) -> "已失效" to Palette.Bad
-                                on -> "已登录" to Palette.Douban
-                                else -> "未登录" to Color.Transparent
+                            val onLight = fg == Palette.Bg
+                            when {
+                                p.expired(status) -> StatusBadge("已失效", BadgeTone.DANGER, onLight = onLight, fontSize = 9.5.sp, horizontalPadding = 7.dp, verticalPadding = 2.dp)
+                                on -> StatusBadge("已登录", BadgeTone.POSITIVE, onLight = onLight, fontSize = 9.5.sp, horizontalPadding = 7.dp, verticalPadding = 2.dp)
+                                else -> T("未登录", 9.5.sp, fg.copy(alpha = 0.55f), FontWeight.Medium, Modifier.padding(horizontal = 4.dp))
                             }
-                            T(
-                                label, 10.sp, if (bg == Color.Transparent) fg.copy(alpha = 0.55f) else Color.White, FontWeight.SemiBold,
-                                Modifier.background(bg, RoundedCornerShape(5.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
-                            )
                         }
                     }
                 }
@@ -235,7 +237,7 @@ fun PansScreen() {
 
         // ---------------- 右：二维码 ----------------
         Column(
-            Modifier.width(330.dp).fillMaxHeight().background(Palette.Ghost6, RoundedCornerShape(14.dp)).padding(22.dp),
+            Modifier.width(330.dp).fillMaxHeight().glassSurface(16.dp, GlassTone.SUBTLE).padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val b = base
@@ -339,10 +341,10 @@ private fun PanRow(
     title: String, sub: String, modifier: Modifier,
     onFocus: () -> Unit, onClick: () -> Unit, onMenu: (() -> Unit)?, trailing: @Composable (Color) -> Unit,
 ) {
-    Focusable(onClick, modifier.fillMaxWidth(), corner = 9.dp, scale = 1.02f, ring = false, onMenu = onMenu, onFocus = onFocus) { f ->
+    Focusable(onClick, modifier.fillMaxWidth(), corner = 10.dp, scale = 1.02f, ring = false, onMenu = onMenu, onFocus = onFocus) { f ->
         val fg = if (f) Palette.Bg else Palette.T1
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 46.dp).background(if (f) Color.White else Color.Transparent).padding(horizontal = 12.dp, vertical = 3.dp),
+            Modifier.fillMaxWidth().heightIn(min = 46.dp).then(if (f) Modifier.focusBubbleSurface(10.dp) else Modifier).padding(horizontal = 12.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {

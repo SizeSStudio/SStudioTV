@@ -57,6 +57,8 @@ import dev.personal.tv.ui.LocalNav
 import dev.personal.tv.ui.MenuItem
 import dev.personal.tv.ui.Navigator
 import dev.personal.tv.ui.Route
+import dev.personal.tv.ui.components.GlassTone
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.theme.Palette
 import kotlinx.coroutines.delay
 
@@ -197,8 +199,8 @@ private fun PhoneToast(nav: Navigator) {
             exit = fadeOut(tween(200)) + slideOutVertically(tween(200)) { it / 2 },
         ) {
             Tx(
-                last, 13.5.sp, Palette.T1, lines = 3,
-                modifier = Modifier.background(Color(0xF0262A31), RoundedCornerShape(12.dp)).padding(horizontal = 16.dp, vertical = 10.dp),
+                last, 13.5.sp, Palette.T1, FontWeight.Medium, lines = 3,
+                modifier = Modifier.glassSurface(14.dp, GlassTone.PANEL).padding(horizontal = 16.dp, vertical = 10.dp),
             )
         }
     }

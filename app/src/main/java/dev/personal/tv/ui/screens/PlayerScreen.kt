@@ -72,16 +72,20 @@ import dev.personal.tv.data.Store
 import dev.personal.tv.data.Title
 import dev.personal.tv.ui.LocalNav
 import dev.personal.tv.ui.Route
+import dev.personal.tv.ui.components.BadgeTone
 import dev.personal.tv.ui.components.Chip
+import dev.personal.tv.ui.components.FloatingBubble
 import dev.personal.tv.ui.components.Focusable
 import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.Hint
 import dev.personal.tv.ui.components.KeyCap
 import dev.personal.tv.ui.components.PillButton
+import dev.personal.tv.ui.components.StatusBadge
 import dev.personal.tv.ui.components.T
 import dev.personal.tv.ui.components.Toggle
 import dev.personal.tv.ui.components.Backdrop
 import dev.personal.tv.ui.components.OnAppHidden
+import dev.personal.tv.ui.components.focusBubbleSurface
 import dev.personal.tv.ui.components.glassDrawer
 import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.source.Eps
@@ -145,17 +149,14 @@ fun PlayerScreen(r: Route.Player) {
     var preview by remember { mutableStateOf<Long?>(null) }
     var holding by remember { mutableStateOf(false) }
     fun cancelSeek() { gesture.cancel(); preview = null; holding = false }
-    val idle = !controls && !sheet && !strip && ps.fail == null
+    val idle = !controls && !sheet && !strip && ps.fail == null && !ps.endedFinal
     // 续播时 posMs 一开始就是上次的位置、playing 是 playWhenReady，都不能说明有画面；线路真起播了才算
     val hasPicture = ps.phase == PlaySession.Phase.PLAY
     val pos = (ps.posMs / 1000).toInt()
     val dur = (ps.durMs / 1000).toInt()
     val shownPos = preview?.let { (it / 1000).toInt() } ?: pos
-    val seekOk = hasPicture && ps.fail == null && !ps.askContinue && !sheet && !strip
-    val nextEpName = if (t.isEpisodic) ps.nextName else null
-    // 进入片尾窗口且处于纯净播放态时弹出液态玻璃「下一集」浮标，按 OK 一步切集、按返回照常退出
-    val showNextPrompt = idle && hasPicture && ps.playing && nextEpName != null && !ps.askContinue &&
-        Progress.inEndingPrompt(pos, dur)
+    val seekOk = hasPicture && ps.fail == null && !ps.askContinue && !ps.endedFinal && !sheet && !strip
+    var mediaDown by remember { mutableStateOf<Key?>(null) }
 
     val catcher = remember { FocusRequester() }
     val playReq = remember { FocusRequester() }
@@ -184,7 +185,14 @@ fun PlayerScreen(r: Route.Player) {
     }
     LaunchedEffect(strip) { if (strip) { withFrameNanos { }; runCatching { epReq.requestFocus() } } }
 
-    BackHandler(enabled = !idle) {
+    LaunchedEffect(ps.endedFinal) {
+        if (ps.endedFinal) {
+            cancelSeek()
+            controls = false
+            strip = false
+        }
+    }
+    BackHandler(enabled = !idle && !ps.endedFinal) {
         when {
             gesture.active -> cancelSeek()
             sheet -> sheet = false
@@ -244,23 +252,53 @@ fun PlayerScreen(r: Route.Player) {
                     true
                 }
                 Key.MediaPlayPause -> {
-                    if (up) {
-                        val wasPlaying = ps.playing
-                        ps.togglePlay()
-                        if (wasPlaying && !sheet && !strip) controls = true
+                    if (down && it.nativeKeyEvent.repeatCount == 0) mediaDown = Key.MediaPlayPause
+                    else if (up && mediaDown == Key.MediaPlayPause) {
+                        mediaDown = null
+                        if (ps.fail == null && !ps.askContinue && !ps.endedFinal) {
+                            cancelSeek()
+                            val wasPlaying = ps.playing
+                            ps.togglePlay()
+                            if (wasPlaying && !sheet && !strip) controls = true
+                        }
                     }
                     true
                 }
-                Key.MediaPlay -> { if (up && !ps.playing) ps.togglePlay(); true }
+                Key.MediaPlay -> {
+                    if (down && it.nativeKeyEvent.repeatCount == 0) mediaDown = Key.MediaPlay
+                    else if (up && mediaDown == Key.MediaPlay) {
+                        mediaDown = null
+                        if (ps.fail == null && !ps.askContinue && !ps.endedFinal && !ps.playing) {
+                            cancelSeek()
+                            ps.togglePlay()
+                        }
+                    }
+                    true
+                }
                 Key.MediaPause -> {
-                    if (up && ps.playing) {
-                        ps.togglePlay()
-                        if (!sheet && !strip) controls = true
+                    if (down && it.nativeKeyEvent.repeatCount == 0) mediaDown = Key.MediaPause
+                    else if (up && mediaDown == Key.MediaPause) {
+                        mediaDown = null
+                        if (ps.fail == null && !ps.askContinue && !ps.endedFinal && ps.playing) {
+                            cancelSeek()
+                            ps.togglePlay()
+                            if (!sheet && !strip) controls = true
+                        }
                     }
                     true
                 }
                 Key.MediaFastForward, Key.MediaRewind -> true
-                Key.MediaNext -> { if (up && t.isEpisodic) ps.playNext(); true }
+                Key.MediaNext -> {
+                    if (down && it.nativeKeyEvent.repeatCount == 0) mediaDown = Key.MediaNext
+                    else if (up && mediaDown == Key.MediaNext) {
+                        mediaDown = null
+                        if (ps.fail == null && !ps.askContinue && !ps.endedFinal && t.isEpisodic && ps.nextName != null) {
+                            cancelSeek()
+                            ps.playNext()
+                        }
+                    }
+                    true
+                }
                 else -> false
             }
         },
@@ -304,36 +342,13 @@ fun PlayerScreen(r: Route.Player) {
         }
         // 出画面以后右上角小字：暂停时看缓冲了多少、几点了；中途卡住时看是不是还在下数据
         ps.cornerText()?.let {
-            T(it, 10.sp, Palette.T1, modifier = Modifier.align(Alignment.TopEnd).padding(top = Dimens.SafeV, end = Dimens.SafeH)
-                .glassSurface(tone = GlassTone.PANEL).padding(horizontal = 12.dp, vertical = 6.dp))
-        }
-        // 片尾悬浮玻璃「下一集」提示：不遮挡主画面，按 OK 一步切集
-        AnimatedVisibility(
-            showNextPrompt,
-            Modifier.align(Alignment.BottomEnd).padding(end = Dimens.SafeH, bottom = Dimens.SafeV + 6.dp),
-            enter = fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 3 },
-            exit = fadeOut(tween(180)),
-        ) {
-            val n = nextEpName ?: return@AnimatedVisibility
-            val rem = (dur - pos).coerceAtLeast(1)
-            Row(
-                Modifier.glassSurface(20.dp, GlassTone.PANEL).padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    T("即将播完 · 剩 ${fmtTime(rem)}", 9.5.sp, Palette.T2)
-                    T("下一集 · ${ps.nextText(n)}", 13.5.sp, Palette.T1, FontWeight.Bold)
-                }
-                Row(
-                    Modifier.background(Color.White, RoundedCornerShape(14.dp)).padding(horizontal = 11.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    T("OK", 9.sp, Palette.Bg, FontWeight.ExtraBold)
-                    T("立即播", 11.sp, Palette.Bg, FontWeight.SemiBold)
-                }
-            }
+            FloatingBubble(
+                it,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = Dimens.SafeV, end = Dimens.SafeH),
+                fontSize = 10.sp,
+                horizontalPadding = 13.dp,
+                verticalPadding = 6.dp,
+            )
         }
         ps.fail?.let { failMsg ->
             val retryReq = remember { FocusRequester() }
@@ -379,13 +394,62 @@ fun PlayerScreen(r: Route.Player) {
                 }
             }
         }
-        if (!ps.playing && ps.status == null && ps.fail == null && ps.posMs > 0) {
+        if (ps.endedFinal && ps.fail == null && !ps.askContinue && !sheet) {
+            val removeReq = remember { FocusRequester() }
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                delay(40)
+                runCatching { removeReq.requestFocus() }
+            }
+            val head = when {
+                !t.isEpisodic -> "本片已播完"
+                t.airing -> "已播完最新一集"
+                else -> "已播完最后一集"
+            }
+            val body = when {
+                !t.isEpisodic -> "没有下一集了，是否将它移出首页「继续观看」？"
+                t.airing -> "已追到最新更新，暂无下一集，可移出或保留等待更新。"
+                else -> "没有下一集了，是否将《${t.name}》移出首页「继续观看」？"
+            }
+            Column(
+                Modifier.align(Alignment.Center).width(500.dp).glassSurface(18.dp, GlassTone.PANEL).padding(24.dp),
+            ) {
+                T(head, 16.sp, Palette.T1, FontWeight.Bold)
+                T(body, 11.sp, Palette.T2, lines = 3, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp))
+                FlowRow(
+                    Modifier.padding(top = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PillButton(
+                        onClick = {
+                            ps.removeContinueAndSuppressSave()
+                            nav.toast("已移出继续观看")
+                            nav.back()
+                        },
+                        modifier = Modifier.focusRequester(removeReq),
+                        height = 34.dp,
+                        primary = true,
+                    ) { fg -> T("移出继续观看并返回", 12.sp, fg, FontWeight.SemiBold) }
+                    PillButton(
+                        onClick = { ps.replayCurrent() },
+                        height = 34.dp,
+                    ) { fg -> T(if (t.isEpisodic) "重播本集" else "重播本片", 12.sp, fg, FontWeight.SemiBold) }
+                    PillButton(
+                        onClick = { nav.back() },
+                        height = 34.dp,
+                    ) { fg -> T("保留并返回", 12.sp, fg, FontWeight.SemiBold) }
+                }
+            }
+        }
+        if (!ps.playing && ps.status == null && ps.fail == null && !ps.endedFinal && ps.posMs > 0) {
             PauseGlyph(Modifier.align(Alignment.Center), 40.dp)
         }
 
         // 只在空闲时接收按键的隐形焦点
         var okDown by remember { mutableStateOf(false) }
-        // 有画面（在播、或者已经播过一段）：OK 暂停 / 继续，左右快退快进；没画面时右键直接去选线路
+        LaunchedEffect(idle) { if (!idle) okDown = false }
+        // 有画面（在播、或者已经播过一段）：播放全程（含片尾）OK 始终暂停 / 继续，绝不抢占跳下一集；没画面时右键直接去选线路
         Box(
             Modifier.size(1.dp).focusRequester(catcher)
                 .focusProperties { canFocus = idle }
@@ -394,12 +458,13 @@ fun PlayerScreen(r: Route.Player) {
                     val down = e.type == KeyEventType.KeyDown
                     when (e.key) {
                         Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                            if (down) okDown = true else if (okDown) {
+                            if (down) {
+                                if (e.nativeKeyEvent.repeatCount == 0) okDown = true
+                            } else if (okDown) {
                                 okDown = false
                                 when {
                                     ps.fail != null -> ps.retry()
                                     ps.askContinue -> ps.keepWatching()
-                                    showNextPrompt -> ps.playNext()
                                     // 有画面了：OK 一下就暂停 / 继续，同时露出控制栏（焦点在播放键，再按还是暂停 / 继续）
                                     hasPicture || ps.status == null && ps.line != null -> { ps.togglePlay(); controls = true }
                                     else -> controls = true
@@ -409,12 +474,12 @@ fun PlayerScreen(r: Route.Player) {
                         }
                         // 明确是要登录网盘才播不了：下键 = 用户自己决定去登录（不自动弹扫码），回来接着这一集这条线路这个位置
                         Key.DirectionDown -> {
-                            if (down) {
+                            if (down && !ps.askContinue) {
                                 if (ps.loginRequired) nav.openPansFromPlayer(ps.ep, ps.epName, ps.loginTarget(), ps.here()) else controls = true
                             }
                             true
                         }
-                        Key.DirectionUp -> { if (down) controls = true; true }
+                        Key.DirectionUp -> { if (down && !ps.askContinue) controls = true; true }
                         // 有画面时左右由上面的快进快退手势处理；没画面时右键去线路面板
                         Key.DirectionRight -> {
                             if (down && !(hasPicture && ps.fail == null)) { ps.discover(); sheet = true }
@@ -427,7 +492,7 @@ fun PlayerScreen(r: Route.Player) {
                 .focusable(),
         )
 
-        AnimatedVisibility(!idle && !sheet && ps.fail == null, enter = fadeIn(tween(200)), exit = fadeOut(tween(300))) {
+        AnimatedVisibility(!idle && !sheet && ps.fail == null && !ps.endedFinal, enter = fadeIn(tween(200)), exit = fadeOut(tween(300))) {
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize().drawWithCache {
                     val scrim = Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.55f), 0.22f to Color.Transparent, 0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.8f))
@@ -520,9 +585,9 @@ private fun ControlButtons(
 ) {
     val nav = LocalNav.current
     Row(Modifier.fillMaxWidth().padding(top = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Focusable({ ps.togglePlay() }, Modifier.focusRequester(playReq), corner = 15.dp, scale = 1.08f, ring = false) { f ->
+        Focusable({ ps.togglePlay() }, Modifier.focusRequester(playReq), corner = 15.dp, scale = 1.07f, ring = false) { f ->
             Box(
-                Modifier.size(30.dp).then(if (f) Modifier.background(Color.White) else Modifier.glassSurface(15.dp, GlassTone.CONTROL)),
+                Modifier.size(30.dp).then(if (f) Modifier.focusBubbleSurface(15.dp) else Modifier.glassSurface(15.dp, GlassTone.CONTROL)),
                 contentAlignment = Alignment.Center,
             ) {
                 if (ps.playing) PauseGlyph(Modifier, 15.dp, if (f) Palette.Bg else Color.White)
@@ -546,9 +611,9 @@ private fun ControlButtons(
 
 @Composable
 private fun CtlChip(text: String, lit: Boolean = false, emphasized: Boolean = false, onClick: () -> Unit) {
-    Focusable(onClick, corner = 15.dp, scale = 1.05f, ring = false) { f ->
+    Focusable(onClick, corner = 15.dp, scale = 1.045f, ring = false) { f ->
         val surface = when {
-            f -> Modifier.background(Color.White)
+            f -> Modifier.focusBubbleSurface(15.dp)
             emphasized -> Modifier.glassSurface(15.dp, GlassTone.LENS)
             else -> Modifier.glassSurface(15.dp, GlassTone.CONTROL)
         }
@@ -556,11 +621,11 @@ private fun CtlChip(text: String, lit: Boolean = false, emphasized: Boolean = fa
             Modifier.heightIn(min = 30.dp).then(surface).padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            if (lit) Box(Modifier.size(5.dp).background(Palette.Star, CircleShape))
+            if (lit) Box(Modifier.size(5.dp).background(if (f) Palette.Bg else Palette.AccentSoft, CircleShape))
             T(
                 text, 11.sp,
                 when { f -> Palette.Bg; emphasized || lit -> Palette.T1; else -> Palette.T2 },
-                if (f || lit || emphasized) FontWeight.SemiBold else FontWeight.Normal,
+                if (f || lit || emphasized) FontWeight.SemiBold else FontWeight.Medium,
             )
         }
     }
@@ -609,7 +674,7 @@ private fun LineSheet(ps: PlaySession, pos: Int, prior: String?, onFocusRow: (St
         )
         Row(Modifier.padding(top = 13.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             SHEET_TABS.forEachIndexed { i, s ->
-                Chip(s, tab == i, { tab = i }, if (i == 0 && lines.isEmpty()) Modifier.focusRequester(first) else Modifier, size = 10.5.sp, height = 22.dp, onFocus = { tab = i })
+                Chip(s, tab == i, { tab = i }, if (i == 0 && lines.isEmpty()) Modifier.focusRequester(first) else Modifier, size = 10.5.sp, height = 24.dp, onFocus = { tab = i })
             }
         }
         when (tab) {
@@ -656,20 +721,24 @@ private fun SheetRow(
     title: String, sub: String, modifier: Modifier, dim: Boolean = false, tag: String? = null,
     onClick: () -> Unit, trailing: @Composable (Color) -> Unit,
 ) {
-    Focusable(onClick, modifier.fillMaxWidth().padding(vertical = 1.dp), corner = 9.dp, scale = 1.03f, ring = false) { f ->
+    Focusable(onClick, modifier.fillMaxWidth().padding(vertical = 1.dp), corner = 10.dp, scale = 1.025f, ring = false) { f ->
         val fg = if (f) Palette.Bg else Palette.T1
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 44.dp).background(if (f) Color.White else Color.Transparent)
+            Modifier.fillMaxWidth().heightIn(min = 44.dp).then(if (f) Modifier.focusBubbleSurface(10.dp) else Modifier)
                 .padding(horizontal = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     T(title, 12.5.sp, if (dim && !f) Palette.T3 else fg, FontWeight.SemiBold)
                     tag?.let {
-                        T(
-                            it, 8.sp, Palette.Douban, FontWeight.Bold,
-                            Modifier.padding(start = 6.dp).background(Palette.Douban.copy(alpha = 0.15f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp, vertical = 0.5.dp),
+                        StatusBadge(
+                            it,
+                            if (it == "当前") BadgeTone.POSITIVE else BadgeTone.ACCENT,
+                            onLight = f,
+                            fontSize = 8.sp,
+                            horizontalPadding = 5.dp,
+                            verticalPadding = 1.dp,
                         )
                     }
                 }

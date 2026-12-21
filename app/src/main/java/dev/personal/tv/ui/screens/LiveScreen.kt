@@ -72,13 +72,19 @@ import dev.personal.tv.source.Net
 import dev.personal.tv.source.Sources
 import dev.personal.tv.ui.LocalNav
 import dev.personal.tv.ui.Route
+import dev.personal.tv.ui.components.BadgeTone
 import dev.personal.tv.ui.components.OnAppHidden
 import dev.personal.tv.ui.components.Chip
 import dev.personal.tv.ui.components.FocusMemory
 import dev.personal.tv.ui.components.Focusable
+import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.Hint
 import dev.personal.tv.ui.components.PillButton
+import dev.personal.tv.ui.components.StatusBadge
 import dev.personal.tv.ui.components.T
+import dev.personal.tv.ui.components.focusBubbleSurface
+import dev.personal.tv.ui.components.glassDrawer
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.components.remembered
 import dev.personal.tv.ui.theme.Dimens
 import dev.personal.tv.ui.theme.Palette
@@ -101,7 +107,7 @@ fun LiveScreen(mem: FocusMemory) {
             if (Live.sources.size > 1) Live.sources.forEachIndexed { i, s ->
                 Chip(
                     s.name, i == Live.sourceIdx, { scope.launch { Live.selectSource(i) } }, Modifier.remembered(mem, "lsrc:$i"),
-                    idleBg = Color.White.copy(alpha = 0.1f), selectedBg = Color.White.copy(alpha = 0.85f),
+                    idleBg = Palette.Ghost, emphasized = true,
                 )
             }
             Spacer(Modifier.weight(1f))
@@ -157,7 +163,7 @@ fun LiveScreen(mem: FocusMemory) {
                             Column(
                                 // 同一行的卡片一样高：高度跟字号走（默认字号下是原来的 64dp）
                                 Modifier.fillMaxWidth().height(64.dp * maxOf(1f, androidx.compose.ui.platform.LocalDensity.current.fontScale / 1.25f))
-                                    .background(if (c.name == Live.lastChannel) Palette.Ghost else Palette.Ghost6)
+                                    .glassSurface(10.dp, if (c.name == Live.lastChannel) GlassTone.LENS else GlassTone.SUBTLE)
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalArrangement = Arrangement.SpaceBetween,
                             ) {
@@ -383,17 +389,23 @@ private fun ChannelPicker(curG: Int, curC: Int, onPick: (Int, Int) -> Unit) {
     val cur = remember { FocusRequester() }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (curC - 3).coerceAtLeast(0))
     Row(
-        Modifier.fillMaxHeight().width(470.dp).background(Palette.Panel).padding(vertical = 30.dp, horizontal = 16.dp),
+        Modifier.fillMaxHeight().width(470.dp).glassDrawer().padding(vertical = 30.dp, horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         LazyColumn(Modifier.width(150.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             itemsIndexed(groups) { i, grp ->
                 Focusable(
-                    onClick = { g = i }, modifier = Modifier.fillMaxWidth(), corner = 8.dp, scale = 1.03f, ring = false, onFocus = { g = i },
+                    onClick = { g = i }, modifier = Modifier.fillMaxWidth(), corner = 9.dp, scale = 1.03f, ring = false, onFocus = { g = i },
                 ) { f ->
                     Box(
                         Modifier.fillMaxWidth().heightIn(min = 34.dp)
-                            .background(when { f -> Color.White; i == g -> Palette.Ghost; else -> Color.Transparent })
+                            .then(
+                                when {
+                                    f -> Modifier.focusBubbleSurface(9.dp)
+                                    i == g -> Modifier.glassSurface(9.dp, GlassTone.LENS)
+                                    else -> Modifier
+                                },
+                            )
                             .padding(horizontal = 10.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) { T(grp.name, 11.5.sp, if (f) Palette.Bg else Palette.T1, if (i == g) FontWeight.Bold else FontWeight.Normal) }
@@ -407,14 +419,14 @@ private fun ChannelPicker(curG: Int, curC: Int, onPick: (Int, Int) -> Unit) {
                 Focusable(
                     onClick = { onPick(g, i) },
                     modifier = Modifier.fillMaxWidth().then(if (playing) Modifier.focusRequester(cur) else Modifier),
-                    corner = 8.dp, scale = 1.03f, ring = false,
+                    corner = 9.dp, scale = 1.03f, ring = false,
                 ) { f ->
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 38.dp).background(if (f) Color.White else Color.Transparent).padding(horizontal = 12.dp, vertical = 3.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 38.dp).then(if (f) Modifier.focusBubbleSurface(9.dp) else Modifier).padding(horizontal = 12.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         T(c.name, 12.5.sp, if (f) Palette.Bg else Palette.T1, if (playing) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
-                        if (playing) T("正在看", 9.sp, if (f) Palette.Bg.copy(alpha = 0.6f) else Palette.Douban)
+                        if (playing) StatusBadge("正在看", BadgeTone.POSITIVE, onLight = f, fontSize = 8.5.sp, horizontalPadding = 6.dp, verticalPadding = 1.5.dp)
                     }
                 }
             }

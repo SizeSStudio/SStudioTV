@@ -69,6 +69,7 @@ import dev.personal.tv.ui.components.Stars
 import dev.personal.tv.ui.components.T
 import dev.personal.tv.ui.components.Toggle
 import dev.personal.tv.ui.components.TopAlignScroll
+import dev.personal.tv.ui.components.focusBubbleSurface
 import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.components.remembered
 import dev.personal.tv.ui.theme.Dimens
@@ -143,7 +144,7 @@ fun FindScreen(mem: FocusMemory, embedded: Boolean = false) {
                 }
                 VLine()
                 LISTS.forEachIndexed { i, l ->
-                    Chip(l.first, list == i, { list = i }, Modifier.remembered(mem, "list:$i"), height = 28.dp, idleBg = Color.White.copy(alpha = 0.1f), selectedBg = Color.White.copy(alpha = 0.85f))
+                    Chip(l.first, list == i, { list = i }, Modifier.remembered(mem, "list:$i"), height = 28.dp, idleBg = Palette.Ghost, emphasized = true)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -227,7 +228,7 @@ private fun Dropdown(options: List<String>, value: Int, set: (Int) -> Unit, mem:
     Box {
         Chip(
             options[value], value != 0, { open = true }, Modifier.focusRequester(anchor).remembered(mem, key),
-            idleBg = Color.White.copy(alpha = 0.1f), dropdown = true,
+            idleBg = Palette.Ghost, dropdown = true,
         )
         if (open) {
             val dy = with(LocalDensity.current) { 26.dp.roundToPx() }
@@ -259,17 +260,17 @@ private fun OptionList(options: List<String>, value: Int, pick: (Int) -> Unit) {
                     Focusable(
                         { pick(i) },
                         Modifier.fillMaxWidth().then(if (sel) Modifier.focusRequester(current) else Modifier),
-                        corner = 6.dp, scale = 1.03f, ring = false,
+                        corner = 7.dp, scale = 1.03f, ring = false,
                     ) { f ->
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 26.dp).background(if (f) Color.White else Color.Transparent).padding(horizontal = 10.dp, vertical = 3.dp),
+                            Modifier.fillMaxWidth().heightIn(min = 27.dp).then(if (f) Modifier.focusBubbleSurface(7.dp) else Modifier).padding(horizontal = 10.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             T(
                                 options[i], 11.sp, if (f) Palette.Bg else if (sel) Palette.T1 else Palette.T2,
                                 if (sel || f) FontWeight.SemiBold else FontWeight.Normal, Modifier.weight(1f),
                             )
-                            if (sel) T("✓", 11.sp, if (f) Palette.Bg else Palette.Douban, FontWeight.Bold)
+                            if (sel) T("✓", 11.sp, if (f) Palette.Bg else Palette.PositiveSoft, FontWeight.Bold)
                         }
                     }
                 }

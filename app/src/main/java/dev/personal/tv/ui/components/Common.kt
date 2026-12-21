@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -133,15 +134,116 @@ fun DisplayTitle(text: String, size: TextUnit, modifier: Modifier = Modifier, sp
 fun Dot() = T("·", 12.sp, Palette.T3, modifier = Modifier.padding(horizontal = 7.dp))
 
 // ---------------------------------------------------------------------------
-// 豆瓣评分
+// 统一气泡、角标与豆瓣评分
 // ---------------------------------------------------------------------------
 
+/** 语义状态角标/胶囊色调：避免高饱和刺眼实心块，聚焦亮底时自动反色保对比 */
+enum class BadgeTone {
+    NEUTRAL,
+    POSITIVE,
+    ACCENT,
+    DANGER,
+}
+
+/**
+ * 统一状态角标 / 胶囊标签组件：微磨砂深底 + 极细语义描边 + 10-foot 易读字重。
+ * [onLight] = true 时用于聚焦后的丝光白底行内，自动切换为高对比浅底深字。
+ */
 @Composable
-fun DoubanTag(height: Dp = 15.dp, fontSize: TextUnit = 9.sp) {
+fun StatusBadge(
+    text: String,
+    tone: BadgeTone = BadgeTone.NEUTRAL,
+    modifier: Modifier = Modifier,
+    onLight: Boolean = false,
+    pill: Boolean = false,
+    fontSize: TextUnit = 8.5.sp,
+    horizontalPadding: Dp = 6.dp,
+    verticalPadding: Dp = 2.dp,
+) {
+    val fg = if (onLight) {
+        when (tone) {
+            BadgeTone.NEUTRAL -> Palette.Bg.copy(alpha = 0.85f)
+            BadgeTone.POSITIVE -> Color(0xFF146C35)
+            BadgeTone.ACCENT -> Color(0xFF92400E)
+            BadgeTone.DANGER -> Color(0xFF991B1B)
+        }
+    } else {
+        when (tone) {
+            BadgeTone.NEUTRAL -> Palette.T1.copy(alpha = 0.92f)
+            BadgeTone.POSITIVE -> Palette.PositiveSoft
+            BadgeTone.ACCENT -> Palette.AccentSoft
+            BadgeTone.DANGER -> Palette.DangerSoft
+        }
+    }
+    val surface = if (onLight) {
+        val fill = when (tone) {
+            BadgeTone.NEUTRAL -> Palette.Bg.copy(alpha = 0.09f)
+            BadgeTone.POSITIVE -> Color(0x1E15803D)
+            BadgeTone.ACCENT -> Color(0x22B45309)
+            BadgeTone.DANGER -> Color(0x1FB91C1C)
+        }
+        val stroke = when (tone) {
+            BadgeTone.NEUTRAL -> Palette.Bg.copy(alpha = 0.16f)
+            BadgeTone.POSITIVE -> Color(0x3D15803D)
+            BadgeTone.ACCENT -> Color(0x42B45309)
+            BadgeTone.DANGER -> Color(0x3DB91C1C)
+        }
+        val shape = if (pill) RoundedCornerShape(50) else RoundedCornerShape(5.dp)
+        Modifier.background(fill, shape).border(0.75.dp, stroke, shape)
+    } else {
+        val fill = when (tone) {
+            BadgeTone.NEUTRAL -> Color(0xCC11161F)
+            BadgeTone.POSITIVE -> Color(0xDC0F2419)
+            BadgeTone.ACCENT -> Color(0xDE261C0E)
+            BadgeTone.DANGER -> Color(0xDE271314)
+        }
+        val rim = when (tone) {
+            BadgeTone.NEUTRAL -> null
+            BadgeTone.POSITIVE -> Palette.PositiveSoft
+            BadgeTone.ACCENT -> Palette.AccentSoft
+            BadgeTone.DANGER -> Palette.DangerSoft
+        }
+        Modifier.glassSurface(if (pill) null else 5.dp, GlassTone.BADGE, tint = fill, rimTint = rim)
+    }
     Box(
-        Modifier.heightIn(min = height).background(Palette.Douban, RoundedCornerShape(3.dp)).padding(horizontal = 4.dp, vertical = 1.dp),
+        modifier.then(surface).padding(horizontal = horizontalPadding, vertical = verticalPadding),
         contentAlignment = Alignment.Center,
-    ) { T("豆瓣", fontSize, Color.White, FontWeight.Bold, spacing = 0.04.em) }
+    ) {
+        T(text, fontSize, fg, FontWeight.SemiBold, spacing = 0.02.em)
+    }
+}
+
+/** 统一浮动气泡（Toast、播放器右上角状态条）：暗色微磨砂 + 克制细描边 + 轻投影 */
+@Composable
+fun FloatingBubble(
+    text: String,
+    modifier: Modifier = Modifier,
+    fontSize: TextUnit = 11.5.sp,
+    horizontalPadding: Dp = 18.dp,
+    verticalPadding: Dp = 9.dp,
+    lines: Int = 2,
+) {
+    Box(
+        modifier
+            .shadow(14.dp, RoundedCornerShape(50), ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.55f))
+            .glassSurface(tone = GlassTone.PANEL)
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+        contentAlignment = Alignment.Center,
+    ) {
+        T(text, fontSize, Palette.T1, FontWeight.Medium, lines = lines)
+    }
+}
+
+@Composable
+fun DoubanTag(height: Dp = 16.dp, fontSize: TextUnit = 8.5.sp) {
+    StatusBadge(
+        text = "豆瓣",
+        tone = BadgeTone.POSITIVE,
+        modifier = Modifier.heightIn(min = height),
+        fontSize = fontSize,
+        horizontalPadding = 5.dp,
+        verticalPadding = 1.dp,
+    )
 }
 
 @Composable
@@ -170,11 +272,11 @@ fun Score(t: Title, size: TextUnit, star: Boolean = false) {
 @Composable
 fun KeyCap(key: String) {
     Box(
-        Modifier.defaultMinSize(minWidth = 20.dp, minHeight = 16.dp)
-            .glassSurface(4.dp, GlassTone.CONTROL)
-            .padding(horizontal = 5.dp, vertical = 1.dp),
+        Modifier.defaultMinSize(minWidth = 22.dp, minHeight = 17.dp)
+            .glassSurface(5.dp, GlassTone.CONTROL)
+            .padding(horizontal = 6.dp, vertical = 1.5.dp),
         contentAlignment = Alignment.Center,
-    ) { T(key, 8.sp, Palette.T1.copy(alpha = 0.92f), FontWeight.SemiBold) }
+    ) { T(key, 8.sp, Palette.T1.copy(alpha = 0.90f), FontWeight.SemiBold) }
 }
 
 @Composable
@@ -215,24 +317,30 @@ fun PosterCard(
             bottomPadding = 9.dp,
         )
         if (dim) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
-            T(
-                "暂无线路", 8.5.sp, Color.White.copy(alpha = 0.8f), FontWeight.SemiBold,
-                modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)))
+            StatusBadge(
+                "暂无线路",
+                BadgeTone.NEUTRAL,
+                modifier = Modifier.align(Alignment.Center),
+                fontSize = 8.5.sp,
+                horizontalPadding = 7.dp,
+                verticalPadding = 2.5.dp,
             )
         }
         if (showWish && t.id in Store.wish) {
             Box(
-                Modifier.padding(5.dp).size(15.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                Modifier.padding(5.dp).size(17.dp).glassSurface(tone = GlassTone.BADGE),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.Favorite, null, Modifier.size(9.dp), tint = Palette.Star) }
+            ) { Icon(Icons.Filled.Favorite, null, Modifier.size(9.dp), tint = Palette.AccentSoft) }
         }
         if (badge != null) {
-            T(
-                badge, 8.sp, Palette.T1, FontWeight.Bold,
-                modifier = Modifier.align(Alignment.TopEnd).padding(5.dp)
-                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.5.dp),
+            StatusBadge(
+                badge,
+                BadgeTone.NEUTRAL,
+                modifier = Modifier.align(Alignment.TopEnd).padding(5.dp),
+                fontSize = 8.sp,
+                horizontalPadding = 5.5.dp,
+                verticalPadding = 2.dp,
             )
         }
     }
@@ -279,7 +387,7 @@ fun PosterCell(
 // 按钮、胶囊、分段
 // ---------------------------------------------------------------------------
 
-/** 胶囊按钮：未聚焦半透明液态玻璃，聚焦白底黑字 */
+/** 胶囊按钮：未聚焦微磨砂暗玻璃，主按钮柔白底，聚焦温润丝光白 */
 @Composable
 fun PillButton(
     onClick: () -> Unit,
@@ -289,22 +397,22 @@ fun PillButton(
     onFocus: (() -> Unit)? = null,
     content: @Composable RowScope.(fg: Color) -> Unit,
 ) {
-    Focusable(onClick, modifier, corner = height / 2, scale = 1.05f, ring = false, onFocus = onFocus) { f ->
+    Focusable(onClick, modifier, corner = height / 2, scale = 1.045f, ring = false, onFocus = onFocus) { f ->
         val fg = if (f || primary) Palette.Bg else Palette.T1
         val surface = when {
-            f -> Modifier.background(Color.White)
-            primary -> Modifier.background(Color.White.copy(alpha = 0.92f))
+            f -> Modifier.focusBubbleSurface(height / 2)
+            primary -> Modifier.background(Palette.FocusFill.copy(alpha = 0.90f))
             else -> Modifier.glassSurface(height / 2, GlassTone.CONTROL)
         }
         Row(
-            Modifier.height(height).then(surface).padding(horizontal = height * 0.47f),
+            Modifier.height(height).then(surface).padding(horizontal = height * 0.48f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) { content(fg) }
     }
 }
 
-/** 选项胶囊：selected 表示当前选中，聚焦时白底 */
+/** 选项胶囊：统一三态（常态微磨砂/透明 -> 选中玻璃透镜/轻亮态 -> 聚焦丝光白） */
 @Composable
 fun Chip(
     text: String,
@@ -312,27 +420,28 @@ fun Chip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: TextUnit = 10.5.sp,
-    height: Dp = 26.dp,
+    height: Dp = 27.dp,
     onFocus: (() -> Unit)? = null,
     selectedBg: Color = Color.White.copy(alpha = 0.16f),
     idleBg: Color = Color.Transparent,
     dropdown: Boolean = false,
-    selectedFg: Color = if (selectedBg.alpha > 0.5f) Palette.Bg else Palette.T1,
+    emphasized: Boolean = selectedBg.alpha > 0.5f,
+    selectedFg: Color = if (emphasized) Palette.Bg else Palette.T1,
 ) {
     Focusable(onClick, modifier, corner = height / 2, scale = 1.04f, ring = false, onFocus = onFocus) { f ->
         val fg = when { f -> Palette.Bg; selected -> selectedFg; else -> Palette.T2 }
         val surface = when {
-            f -> Modifier.background(Color.White)
-            selected && selectedBg.alpha > 0.5f -> Modifier.background(selectedBg)
+            f -> Modifier.focusBubbleSurface(height / 2)
+            selected && emphasized -> Modifier.background(Palette.FocusFill.copy(alpha = 0.88f))
             selected -> Modifier.glassSurface(height / 2, GlassTone.LENS)
             idleBg.alpha > 0f -> Modifier.glassSurface(height / 2, GlassTone.CONTROL)
             else -> Modifier
         }
         Row(
-            Modifier.heightIn(min = height).then(surface).padding(horizontal = 10.dp, vertical = 4.dp),
+            Modifier.heightIn(min = height).then(surface).padding(horizontal = 11.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            T(text, size, fg, if (selected || f) FontWeight.SemiBold else FontWeight.Normal)
+            T(text, size, fg, if (selected || f) FontWeight.SemiBold else FontWeight.Medium)
             if (dropdown) T(" ▾", size * 0.85f, fg.copy(alpha = 0.65f))
         }
     }
