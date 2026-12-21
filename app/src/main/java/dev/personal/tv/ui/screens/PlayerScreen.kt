@@ -678,15 +678,25 @@ private fun CtlChip(text: String, lit: Boolean = false, emphasized: Boolean = fa
 // ---------------------------------------------------------------------------
 
 private val SHEET_TABS = listOf("线路", "声音")
+private val LINE_FILTERS = listOf("全部", "网盘", "直链")
 
 @Composable
 private fun LineSheet(ps: PlaySession, pos: Int, prior: String?, onFocusRow: (String) -> Unit, onClose: () -> Unit, onPick: (PlayLine) -> Unit) {
     val focus = LocalFocusManager.current
     var tab by remember { mutableIntStateOf(0) }
+    var lineFilter by remember { mutableIntStateOf(0) }
     val first = remember { FocusRequester() }
     val set = ps.set
     val cur = ps.line
-    val lines = Lines.ordered(set, cur?.key, emptyList())
+    val allLines = Lines.ordered(set, cur?.key, emptyList())
+    val showFilters = allLines.size > 12
+    val panCount = allLines.count { Lines.panOf(it.flag) != null }
+    val directCount = allLines.count { it.direct && Lines.panOf(it.flag) == null }
+    val lines = when {
+        !showFilters || lineFilter == 0 -> allLines
+        lineFilter == 1 -> allLines.filter { Lines.panOf(it.flag) != null }
+        else -> allLines.filter { it.direct && Lines.panOf(it.flag) == null }
+    }
     // 打开时落在上次停的那条线路，没有就是当前线路，再没有才是第一条
     val focusKey = listOf(prior, cur?.key).firstOrNull { k -> k != null && lines.any { it.key == k } } ?: lines.firstOrNull()?.key
     val listState = rememberLazyListState()
@@ -722,8 +732,29 @@ private fun LineSheet(ps: PlaySession, pos: Int, prior: String?, onFocusRow: (St
         when (tab) {
             0 -> {
                 SheetToggle("自动换线路", "解析不出、播放出错或卡住 20 秒，自动换下一条", PlayerPrefs.autoLine) { PlayerPrefs.autoLine = !PlayerPrefs.autoLine }
+                if (showFilters) {
+                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LINE_FILTERS.forEachIndexed { i, label ->
+                            val count = when (i) {
+                                1 -> panCount
+                                2 -> directCount
+                                else -> allLines.size
+                            }
+                            if (i == 0 || count > 0) {
+                                Chip(
+                                    "$label $count",
+                                    lineFilter == i,
+                                    { lineFilter = i },
+                                    size = 9.5.sp,
+                                    height = 22.dp,
+                                    emphasized = true,
+                                )
+                            }
+                        }
+                    }
+                }
                 T(
-                    if (lines.isEmpty() && !set.done) "正在找线路…" else "找到 ${lines.size} 条线路" + if (!set.done) " · 还在搜 ${set.searched}/${set.total}" else " · ${set.total} 个站点",
+                    if (allLines.isEmpty() && !set.done) "正在找线路…" else "找到 ${allLines.size} 条线路" + if (!set.done) " · 还在搜 ${set.searched}/${set.total}" else " · ${set.total} 个站点",
                     9.5.sp, Palette.T3, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
                 )
                 LazyColumn(Modifier.weight(1f), state = listState) {

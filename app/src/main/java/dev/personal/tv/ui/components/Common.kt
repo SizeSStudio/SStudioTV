@@ -373,7 +373,7 @@ fun PosterCell(
 // 按钮与选项标签（Apple TV+ / Netflix 电影感小圆角矩形，去描边香肠胶囊）
 // ---------------------------------------------------------------------------
 
-/** 电影感圆角矩形操作按钮（10dp 圆角）：主 CTA 温润白底黑字，次按钮无边框半透明深灰，聚焦浮起丝光白 */
+/** 电影感圆角矩形操作按钮（10dp 圆角）：主 CTA 未聚焦态克制高亮暗底白字，聚焦态唯一浮起丝光白底黑字 */
 @Composable
 fun PillButton(
     onClick: () -> Unit,
@@ -385,11 +385,11 @@ fun PillButton(
     content: @Composable RowScope.(fg: Color) -> Unit,
 ) {
     Focusable(onClick, modifier, corner = corner, scale = 1.04f, ring = false, onFocus = onFocus) { f ->
-        val fg = if (f || primary) Palette.Bg else Palette.T1
+        val fg = if (f) Palette.Bg else Palette.T1
         val surface = when {
             f -> Modifier.focusBubbleSurface(corner)
-            primary -> Modifier.background(Palette.FocusFill.copy(alpha = 0.92f), RoundedCornerShape(corner))
-            else -> Modifier.background(Color.White.copy(alpha = 0.11f), RoundedCornerShape(corner))
+            primary -> Modifier.background(Color.White.copy(alpha = 0.22f), RoundedCornerShape(corner))
+            else -> Modifier.background(Color.White.copy(alpha = 0.10f), RoundedCornerShape(corner))
         }
         Row(
             Modifier.height(height).then(surface).padding(horizontal = 16.dp),

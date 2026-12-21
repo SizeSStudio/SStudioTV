@@ -1,5 +1,6 @@
 package dev.personal.tv.ui.screens
 
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -18,11 +19,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,10 +40,17 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.window.Popup
@@ -104,6 +113,7 @@ internal fun kindQuery(k: Kind): Pair<String, String?> = when (k) {
  * 豆瓣找片：先选类别和榜单，再加筛选；数据是豆瓣选片接口，翻到底自动加载下一页。
  * [embedded]：嵌在「找片」左栏站点列表的右边（第一项「豆瓣找片」），不留外边距、不要右侧信息栏
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun FindScreen(mem: FocusMemory, embedded: Boolean = false) {
     var kind by rememberSaveable { mutableIntStateOf(1) }
@@ -126,6 +136,10 @@ fun FindScreen(mem: FocusMemory, embedded: Boolean = false) {
     var lastKey by rememberSaveable { mutableStateOf(filterKey) }
     LaunchedEffect(filterKey) { if (filterKey != lastKey) { lastKey = filterKey; grid.scrollToItem(0) } }
 
+    val kindReqs = remember { List(KINDS.size) { FocusRequester() } }
+    val listReqs = remember { List(LISTS.size) { FocusRequester() } }
+    val filterEntryReq = remember { FocusRequester() }
+
     Box(Modifier.fillMaxSize()) {
         Column(
             if (embedded) Modifier.padding(start = 4.dp) else Modifier.padding(start = Dimens.SafeH, end = Dimens.SafeH, top = 68.dp),
@@ -133,25 +147,47 @@ fun FindScreen(mem: FocusMemory, embedded: Boolean = false) {
         ) {
             // 一级分类：Netflix / Apple TV 风格无框纯文本标签 + 底部短高亮线；排序：无边框极简标签
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                KINDS.forEachIndexed { i, k ->
-                    Chip(
-                        k.label, kind == i, { kind = i }, Modifier.remembered(mem, "kind:$i"),
-                        size = 12.sp, height = 30.dp, corner = 8.dp, underline = true,
-                    )
+                Row(
+                    Modifier
+                        .focusProperties { enter = { kindReqs[kind.coerceIn(kindReqs.indices)] } }
+                        .focusGroup(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    KINDS.forEachIndexed { i, k ->
+                        Chip(
+                            k.label, kind == i, { kind = i },
+                            Modifier.focusRequester(kindReqs[i]).remembered(mem, "kind:$i"),
+                            size = 12.sp, height = 30.dp, corner = 8.dp, underline = true,
+                        )
+                    }
                 }
                 VLine()
-                Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .focusProperties { enter = { listReqs[list.coerceIn(listReqs.indices)] } }
+                        .focusGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     LISTS.forEachIndexed { i, l ->
                         Chip(
-                            l.first, list == i, { list = i }, Modifier.remembered(mem, "list:$i"),
+                            l.first, list == i, { list = i },
+                            Modifier.focusRequester(listReqs[i]).remembered(mem, "list:$i"),
                             size = 10.5.sp, height = 27.dp, corner = 8.dp, emphasized = true,
                         )
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                Modifier
+                    .focusProperties { enter = { filterEntryReq } }
+                    .focusGroup(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 T("筛选", 10.sp, Palette.T3, modifier = Modifier.padding(start = 4.dp, end = 4.dp))
-                Dropdown(GENRES, genre, { genre = it }, mem, "genre")
+                Dropdown(GENRES, genre, { genre = it }, mem, "genre", entryReq = filterEntryReq)
                 Dropdown(REGIONS, region, { region = it }, mem, "region")
                 Dropdown(YEARS, year, { year = it }, mem, "year")
                 Dropdown(SCORES.map { it.first }, score, { score = it }, mem, "score")
@@ -170,6 +206,7 @@ fun FindScreen(mem: FocusMemory, embedded: Boolean = false) {
             titles, mem, grid, top = if (embedded) 74.dp else 144.dp, embedded = embedded,
             emptyText = if (page.loading) "" else page.error ?: "没有符合条件的片子，放宽一下筛选试试",
             onMore = ::more,
+            upFromFirstRowReq = filterEntryReq,
         )
     }
 }
@@ -219,10 +256,17 @@ internal object FindPages {
  * 选项多时分几列摆（每列最多 11 项），一屏看全，不用滚。关掉后焦点回到胶囊上。
  */
 @Composable
-private fun Dropdown(options: List<String>, value: Int, set: (Int) -> Unit, mem: FocusMemory, key: String) {
+private fun Dropdown(
+    options: List<String>,
+    value: Int,
+    set: (Int) -> Unit,
+    mem: FocusMemory,
+    key: String,
+    entryReq: FocusRequester? = null,
+) {
     var open by remember { mutableStateOf(false) }
     var wasOpen by remember { mutableStateOf(false) }
-    val anchor = remember { FocusRequester() }
+    val anchor = remember { entryReq ?: FocusRequester() }
     LaunchedEffect(open) {
         if (!open && wasOpen) { delay(30); runCatching { anchor.requestFocus() } }
         wasOpen = open
@@ -307,6 +351,7 @@ fun WishScreen(mem: FocusMemory) {
 }
 
 /** 6 列海报网格 + 右侧焦点信息栏，找片和想看共用 */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun PosterGridWithInfo(
     titles: List<Title>,
@@ -317,6 +362,7 @@ private fun PosterGridWithInfo(
     onMore: (() -> Unit)? = null,
     embedded: Boolean = false,
     removeOnWishToggle: Boolean = false,
+    upFromFirstRowReq: FocusRequester? = null,
 ) {
     val nav = LocalNav.current
     if (onMore != null) {
@@ -335,6 +381,9 @@ private fun PosterGridWithInfo(
     fun reqFor(id: String) = itemReqs.getOrPut(id) { FocusRequester() }
     var restoreId by remember { mutableStateOf<String?>(null) }
     var restoreTick by remember { mutableIntStateOf(0) }
+    var focusedIndex by remember { mutableIntStateOf(-1) }
+    val entryId = titles.firstOrNull { it.id == focusedId }?.id ?: titles.firstOrNull()?.id
+    var entryAttached by remember(entryId) { mutableStateOf(false) }
     LaunchedEffect(restoreTick) {
         val targetId = restoreId ?: return@LaunchedEffect
         if (restoreTick == 0) return@LaunchedEffect
@@ -364,16 +413,36 @@ private fun PosterGridWithInfo(
         if (titles.isEmpty()) {
             T(emptyText, 12.sp, Palette.T3, modifier = Modifier.padding(start = if (embedded) 6.dp else Dimens.SafeH, top = 40.dp))
         } else {
+            val cols = dev.personal.tv.data.Prefs.cols(6)
             TopAlignScroll(8.dp) {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(dev.personal.tv.data.Prefs.cols(6)),
+                    columns = GridCells.Fixed(cols),
                     state = grid,
-                    modifier = (if (embedded) Modifier.fillMaxWidth() else Modifier.padding(start = Dimens.SafeH - 8.dp).width(640.dp)).fillMaxHeight(),
+                    modifier = (if (embedded) Modifier.fillMaxWidth() else Modifier.padding(start = Dimens.SafeH - 8.dp).width(640.dp))
+                        .fillMaxHeight()
+                        .focusProperties {
+                            enter = {
+                                val target = entryId?.let { itemReqs[it] }
+                                if (entryAttached && target != null) target else FocusRequester.Default
+                            }
+                        }
+                        .focusGroup()
+                        .onPreviewKeyEvent { e ->
+                            if (upFromFirstRowReq != null && e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp && focusedIndex in 0 until cols) {
+                                runCatching { upFromFirstRowReq.requestFocus() }.isSuccess
+                            } else false
+                        },
                     contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = Dimens.SafeV),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
-                    items(titles, key = { it.id }) { t ->
+                    itemsIndexed(titles, key = { _, t -> t.id }) { i, t ->
+                        if (t.id == entryId) {
+                            DisposableEffect(entryId) {
+                                entryAttached = true
+                                onDispose { entryAttached = false }
+                            }
+                        }
                         val shortRegion = when (t.region) {
                             "中国大陆" -> "大陆"
                             "中国香港" -> "香港"
@@ -383,7 +452,7 @@ private fun PosterGridWithInfo(
                         PosterCell(
                             t,
                             sub = listOfNotNull(t.year.takeIf { it > 0 }?.toString(), shortRegion.takeIf { it.isNotEmpty() }).joinToString(" · "),
-                            focusModifier = Modifier.focusRequester(reqFor(t.id)).remembered(mem, "p:${t.id}", isDefault = t == titles.first()),
+                            focusModifier = Modifier.focusRequester(reqFor(t.id)).remembered(mem, "p:${t.id}", isDefault = !embedded && t == titles.first()),
                             onClick = { nav.openDetail(t.id) },
                             onMenu = {
                                 nav.posterMenu(
@@ -392,7 +461,7 @@ private fun PosterGridWithInfo(
                                     onHidden = { shiftFocusOnRemove(t) },
                                 )
                             },
-                            onFocus = { focusedId = t.id },
+                            onFocus = { focusedId = t.id; focusedIndex = i },
                         )
                     }
                 }

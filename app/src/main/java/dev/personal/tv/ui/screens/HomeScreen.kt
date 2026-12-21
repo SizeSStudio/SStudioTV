@@ -312,7 +312,7 @@ fun HomeScreen(mem: FocusMemory) {
                                 PosterCard(
                                     t, if (t.name.length > 4) 9.sp else 10.sp, 6.dp,
                                     Modifier.size(hotW, hotW * 1.5f).focusRequester(reqFor(key)).remembered(mem, key, isDefault = !Sources.empty && cw.isEmpty() && t == hot.first()),
-                                    onClick = { actionTrigger = HomeActionTrigger(t, Store.progress[t.id], key) },
+                                    onClick = { nav.openDetail(t.id) },
                                     onMenu = { nav.posterMenu(t, onHidden = { afterHideHot(t) }) },
                                     onFocus = { focusedId = t.id },
                                 )
@@ -448,7 +448,7 @@ private fun HeroInfo(t: Title, p: Progress?, hotRank: Int) {
                 Hint("OK", "继续播 · 下一集 · 详情")
                 Hint("菜单", "找类似 · 移出列表")
             } else {
-                Hint("OK", "继续播 · 下一集 · 详情")
+                Hint("OK", "查看详情")
                 Hint("菜单", "加入想看 · 找类似")
             }
         }
@@ -566,7 +566,7 @@ private fun HomeActionDialog(
     val eps = remember(t.id, p?.line) { Lines.ref(Lines.get(t.id), p?.line, t.name)?.episodes }
     val actions = remember(t, p, eps) { Resume.homeActions(t, p, eps, ::fmtTime) }
     val firstReq = remember { FocusRequester() }
-    val removeReq = remember { FocusRequester() }
+    val secondReq = remember { FocusRequester() }
     val confirmReq = remember { FocusRequester() }
     var confirmingRemove by remember { mutableStateOf(false) }
     var returnToRemove by remember { mutableStateOf(false) }
@@ -649,6 +649,7 @@ private fun HomeActionDialog(
                         Spacer(Modifier.height(10.dp))
 
                         val isRemoveGuide = actions.nextOption.kind == HomeSecondKind.REMOVE_RECORD
+                        val showSecond = actions.nextOption.kind != HomeSecondKind.DISABLED
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             HomeActionRow(
                                 icon = { tint -> Icon(Icons.Filled.PlayArrow, null, Modifier.size(16.dp), tint = tint) },
@@ -658,25 +659,26 @@ private fun HomeActionDialog(
                                 modifier = Modifier.focusRequester(firstReq),
                                 onClick = { onPlay(actions.continueOption) },
                             )
-                            HomeActionRow(
-                                icon = { tint ->
-                                    if (isRemoveGuide) Icon(Icons.Filled.Close, null, Modifier.size(15.dp), tint = tint)
-                                    else SkipNextGlyph(tint, Modifier.size(15.dp))
-                                },
-                                label = actions.nextOption.label,
-                                subtitle = actions.nextOption.subtitle,
-                                enabled = actions.nextOption.enabled,
-                                destructive = isRemoveGuide,
-                                disabledTag = if (actions.nextOption.kind == HomeSecondKind.DISABLED) "不可用" else null,
-                                modifier = if (isRemoveGuide) Modifier.focusRequester(removeReq) else Modifier,
-                                onClick = {
-                                    when (actions.nextOption.kind) {
-                                        HomeSecondKind.NEXT_EPISODE -> onPlay(actions.nextOption)
-                                        HomeSecondKind.REMOVE_RECORD -> confirmingRemove = true
-                                        HomeSecondKind.DISABLED -> {}
-                                    }
-                                },
-                            )
+                            if (showSecond) {
+                                HomeActionRow(
+                                    icon = { tint ->
+                                        if (isRemoveGuide) Icon(Icons.Filled.Close, null, Modifier.size(15.dp), tint = tint)
+                                        else SkipNextGlyph(tint, Modifier.size(15.dp))
+                                    },
+                                    label = actions.nextOption.label,
+                                    subtitle = actions.nextOption.subtitle,
+                                    enabled = actions.nextOption.enabled,
+                                    destructive = isRemoveGuide,
+                                    modifier = Modifier.focusRequester(secondReq),
+                                    onClick = {
+                                        when (actions.nextOption.kind) {
+                                            HomeSecondKind.NEXT_EPISODE -> onPlay(actions.nextOption)
+                                            HomeSecondKind.REMOVE_RECORD -> confirmingRemove = true
+                                            HomeSecondKind.DISABLED -> {}
+                                        }
+                                    },
+                                )
+                            }
                             HomeActionRow(
                                 icon = { tint -> Icon(Icons.Filled.Info, null, Modifier.size(15.dp), tint = tint) },
                                 label = "详情",
@@ -704,7 +706,8 @@ private fun HomeActionDialog(
         delay(40)
         val req = when {
             confirmingRemove -> confirmReq
-            returnToRemove -> { returnToRemove = false; removeReq }
+            returnToRemove -> { returnToRemove = false; secondReq }
+            actions.defaultFocusNext -> secondReq
             else -> firstReq
         }
         runCatching { req.requestFocus() }

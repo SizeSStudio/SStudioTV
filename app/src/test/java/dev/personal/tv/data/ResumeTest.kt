@@ -90,7 +90,8 @@ class ResumeTest {
         assertEquals(7, actions.continueOption.target!!.ep)
         assertEquals(1104_000L, actions.continueOption.resumeAtMs)
         assertTrue(actions.continueOption.subtitle.contains("18:24"))
-        // 下一集独立解析第 8 集从头起播
+        // 下一集独立解析第 8 集从头起播；未看完当前集时默认焦点留在「继续播」
+        assertFalse(actions.defaultFocusNext)
         assertTrue(actions.nextOption.enabled)
         assertEquals(HomeSecondKind.NEXT_EPISODE, actions.nextOption.kind)
         assertEquals("下一集", actions.nextOption.label)
@@ -100,9 +101,10 @@ class ResumeTest {
     }
 
     @Test fun homeActionsCreditsExitKeepsContinueOnCurrentAndNextOnFollowing() {
-        // 片尾退出时：「继续播」回到片尾位置，不与「下一集」混淆
+        // 片尾退出时：「继续播」回到片尾位置，不与「下一集」混淆；默认焦点直接落在「下一集」
         val p = Progress("2", 7, 2560, 2700, 0, "s|f", false, "第07集", false, "第08集")
         val actions = Resume.homeActions(drama, p, null, ::fmt)
+        assertTrue(actions.defaultFocusNext)
         assertEquals(7, actions.continueOption.target!!.ep)
         assertEquals(2560_000L, actions.continueOption.resumeAtMs)
         assertTrue(actions.nextOption.enabled)
@@ -112,6 +114,7 @@ class ResumeTest {
         // 彻底播至最后 5 秒内：「继续播」从头重播本集
         val endP = Progress("2", 7, 2698, 2700, 0, "s|f", false, "第07集", false, "第08集")
         val endActions = Resume.homeActions(drama, endP, null, ::fmt)
+        assertTrue(endActions.defaultFocusNext)
         assertEquals(7, endActions.continueOption.target!!.ep)
         assertEquals(0L, endActions.continueOption.resumeAtMs)
         assertTrue(endActions.continueOption.subtitle.contains("重播"))

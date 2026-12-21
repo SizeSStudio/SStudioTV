@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -95,6 +97,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** 直播标签：左边分组，右边频道。OK 全屏播放 */
+@kotlin.OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun LiveScreen(mem: FocusMemory) {
     val nav = LocalNav.current
@@ -103,6 +106,8 @@ fun LiveScreen(mem: FocusMemory) {
     var gi by rememberSaveable { mutableIntStateOf(0) }
     val groups = Live.groups
     if (gi >= groups.size) gi = 0
+    val activeGroupReq = remember { FocusRequester() }
+    var activeGroupAttached by remember(gi, groups.size) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().padding(start = Dimens.SafeH, end = Dimens.SafeH, top = 70.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -129,11 +134,25 @@ fun LiveScreen(mem: FocusMemory) {
             Live.sources.isEmpty() -> Empty("「${Sources.name}」没有直播源", "这个片源配置里没有 lives。可以在片源页换一个带直播的配置。", "管理片源") { nav.openSources() }
             groups.isEmpty() -> Empty("频道没加载出来", Live.error ?: "", "重试") { scope.launch { Live.load(force = true) } }
             else -> Row(Modifier.padding(top = 14.dp).fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                LazyColumn(Modifier.width(170.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = PaddingValues(bottom = Dimens.SafeV)) {
+                LazyColumn(
+                    Modifier.width(170.dp).fillMaxHeight()
+                        .focusProperties { enter = { if (activeGroupAttached) activeGroupReq else FocusRequester.Default } }
+                        .focusGroup(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    contentPadding = PaddingValues(bottom = Dimens.SafeV),
+                ) {
                     itemsIndexed(groups, key = { i, g -> "$i:${g.name}" }) { i, g ->
+                        if (i == gi) {
+                            DisposableEffect(gi) {
+                                activeGroupAttached = true
+                                onDispose { activeGroupAttached = false }
+                            }
+                        }
                         Focusable(
                             onClick = { gi = i },
-                            modifier = Modifier.fillMaxWidth().remembered(mem, "g:$i", isDefault = i == gi),
+                            modifier = Modifier.fillMaxWidth()
+                                .then(if (i == gi) Modifier.focusRequester(activeGroupReq) else Modifier)
+                                .remembered(mem, "g:$i", isDefault = i == gi),
                             corner = 9.dp, scale = 1.025f, ring = false,
                             onFocus = { gi = i },
                         ) { f ->
@@ -166,7 +185,7 @@ fun LiveScreen(mem: FocusMemory) {
                     itemsIndexed(g.channels, key = { i, c -> "$gi:$i:${c.name}" }) { i, c ->
                         Focusable(
                             onClick = { nav.playLive(gi, i) },
-                            modifier = Modifier.remembered(mem, "c:$gi:$i", isDefault = i == 0),
+                            modifier = Modifier.remembered(mem, "c:$gi:$i"),
                             corner = 10.dp, scale = 1.05f,
                         ) { f ->
                             Column(
@@ -399,20 +418,39 @@ internal fun why(e: PlaybackException): String {
 }
 
 /** 播放中的频道列表：左分组右频道，当前频道默认聚焦 */
+@kotlin.OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun ChannelPicker(curG: Int, curC: Int, onPick: (Int, Int) -> Unit) {
     val groups = Live.groups
     var g by remember { mutableIntStateOf(curG) }
     val cur = remember { FocusRequester() }
+    val activeGroupReq = remember { FocusRequester() }
+    var activeGroupAttached by remember(g) { mutableStateOf(false) }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (curC - 3).coerceAtLeast(0))
+    LaunchedEffect(g) {
+        if (g != curG) listState.scrollToItem(0)
+    }
     Row(
         Modifier.fillMaxHeight().width(470.dp).glassDrawer().padding(vertical = 30.dp, horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        LazyColumn(Modifier.width(150.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        LazyColumn(
+            Modifier.width(150.dp).fillMaxHeight()
+                .focusProperties { enter = { if (activeGroupAttached) activeGroupReq else FocusRequester.Default } }
+                .focusGroup(),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             itemsIndexed(groups) { i, grp ->
+                if (i == g) {
+                    DisposableEffect(g) {
+                        activeGroupAttached = true
+                        onDispose { activeGroupAttached = false }
+                    }
+                }
                 Focusable(
-                    onClick = { g = i }, modifier = Modifier.fillMaxWidth(), corner = 9.dp, scale = 1.03f, ring = false, onFocus = { g = i },
+                    onClick = { g = i },
+                    modifier = Modifier.fillMaxWidth().then(if (i == g) Modifier.focusRequester(activeGroupReq) else Modifier),
+                    corner = 9.dp, scale = 1.03f, ring = false, onFocus = { g = i },
                 ) { f ->
                     Box(
                         Modifier.fillMaxWidth().heightIn(min = 34.dp)

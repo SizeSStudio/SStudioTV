@@ -89,15 +89,31 @@ object Eps {
      */
     fun stripTitle(name: String, title: String): String {
         if (title.length < 2) return name
-        var s = name.replace(title, " ", ignoreCase = true).replace(title.filterNot { it.isWhitespace() }, " ", ignoreCase = true)
-        val cjk = title.filter { it in '\u4e00'..'\u9fff' }
-        if (cjk.length < 2) return s
-        val loose = synchronized(titleRes) {
-            titleRes.getOrPut(cjk) { Regex(cjk.map { Regex.escape(it.toString()) }.joinToString("[^\\u4e00-\\u9fff\\d]{0,4}")) }
+        val baseTitle = SEASON_ANY.replace(title, " ").trim().takeIf { it.length >= 2 } ?: title
+        val cjk = baseTitle.filter { it in '\u4e00'..'\u9fff' }.ifEmpty { title.filter { it in '\u4e00'..'\u9fff' } }
+        val loose = if (cjk.length >= 2) {
+            synchronized(titleRes) {
+                titleRes.getOrPut(cjk) { Regex(cjk.map { Regex.escape(it.toString()) }.joinToString("[^\\u4e00-\\u9fff\\d]{0,4}")) }
+            }
+        } else null
+        var removed = false
+        // 先整块剥离包含片名的网盘打包括号（如「【庆余年I 2019 4K HDR 46集全】」），保留含类型词/上下/明确集号的括号
+        var s = BRACKET.replace(name) { m ->
+            val c = m.groupValues[1]
+            val low = c.lowercase()
+            if (TAGS.any { it.second.containsMatchIn(low) } || PART.containsMatchIn(m.value) || EP_MARK.containsMatchIn(low)) {
+                return@replace m.value
+            }
+            val hitTitle = c.contains(title, ignoreCase = true) ||
+                c.contains(baseTitle, ignoreCase = true) ||
+                (loose != null && loose.containsMatchIn(c))
+            if (hitTitle) { removed = true; " " } else m.value
         }
-        // 片名在括号里（「【H 后宫·甄嬛传】」）：去掉片名后剩下的「【H 】」是空壳
-        var removed = BRACKET.findAll(name).any { it.value.contains(title, ignoreCase = true) }
-        s = BRACKET.replace(s) { m -> if (loose.containsMatchIn(m.value)) { removed = true; " " } else m.value }
+        s = s.replace(title, " ", ignoreCase = true).replace(title.filterNot { it.isWhitespace() }, " ", ignoreCase = true)
+        if (baseTitle != title) {
+            s = s.replace(baseTitle, " ", ignoreCase = true).replace(baseTitle.filterNot { it.isWhitespace() }, " ", ignoreCase = true)
+        }
+        if (cjk.length < 2 || loose == null) return s
         // 更狠的打乱：「【H‑后‑H‑友‑Q】」「【H【后!＠会!＃友!＆其月】】」只留了片名里的两三个字，其余换成拼音首字母；
         // 括号里没有数字、有片名里至少两个字的整个去掉，去完剩下的「【H 】」这种空壳（只有一两个字母）也去掉。
         // 括号里是类型词、上下的不动（片名「幕后之王」的「【幕后花絮】」、「【兄弟团纯享】」「[SP]」）

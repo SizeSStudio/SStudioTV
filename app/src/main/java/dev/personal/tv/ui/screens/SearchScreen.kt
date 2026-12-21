@@ -80,7 +80,7 @@ import dev.personal.tv.ui.theme.Dimens
 import dev.personal.tv.ui.theme.Palette
 import kotlinx.coroutines.delay
 
-private val KEYS = ('A'..'Z').map { it.toString() } + listOf("1", "2", "3", "4")
+private val KEYS = ('A'..'Z').map { it.toString() } + ('0'..'9').map { it.toString() }
 
 /**
  * 搜索：遥控器拼音首字母键盘为主（在本地片库索引里找，一万多部）；
@@ -121,9 +121,22 @@ fun SearchScreen() {
     }
     val results = if (q.isEmpty()) Catalog.hot().take(10) else found
     val field = remember { FocusRequester() }
+    val imeBtn = remember { FocusRequester() }
     val kb = LocalSoftwareKeyboardController.current
+    var wasIme by remember { mutableStateOf(false) }
     BackHandler(enabled = ime) { ime = false; kb?.hide() }
-    LaunchedEffect(ime) { if (ime) { delay(80); runCatching { field.requestFocus() }; kb?.show() } }
+    LaunchedEffect(ime) {
+        if (ime) {
+            wasIme = true
+            delay(80)
+            runCatching { field.requestFocus() }
+            kb?.show()
+        } else if (wasIme) {
+            wasIme = false
+            delay(40)
+            runCatching { imeBtn.requestFocus() }
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         // ------------- 左：输入 -------------
@@ -156,7 +169,7 @@ fun SearchScreen() {
             // 输入方式切换放在最显眼位置：不习惯首字母的用户一眼就能用系统输入法 / 遥控语音
             Focusable(
                 { if (!ime) { q = ""; ime = true } else { runCatching { field.requestFocus() }; kb?.show() } },
-                Modifier.padding(top = 10.dp).fillMaxWidth().remembered(mem, "k:ime"),
+                Modifier.padding(top = 10.dp).fillMaxWidth().focusRequester(imeBtn).remembered(mem, "k:ime"),
                 corner = 10.dp, scale = 1.03f, ring = false,
             ) { f ->
                 Row(

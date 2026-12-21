@@ -31,13 +31,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -260,7 +259,7 @@ fun DetailScreen(r: Route.Detail) {
                             }
                         }
                         T(t.desc.ifEmpty { if (t.full) "" else "正在从豆瓣取简介…" }, 11.5.sp, Palette.T2, lines = 2, lineHeight = 19.sp, modifier = Modifier.padding(top = 8.dp).widthIn(max = minOf(500.dp, infoWidth)))
-                        Buttons(t, p, ref, mem, r, playReq, epReq, simReq, linesReq, { ep, name -> browseN = ep; browseName = name }, Modifier.padding(top = 14.dp))
+                        Buttons(t, p, ref, mem, r, playReq, simReq, linesReq, { ep, name -> browseN = ep; browseName = name }, Modifier.padding(top = 14.dp))
                     }
                     if (showEps) {
                         val ranking = Lines.get(t.id)?.ranking
@@ -271,25 +270,29 @@ fun DetailScreen(r: Route.Detail) {
                             versions = versions,
                         ) { ep, name -> nav.play(t.id, ep, name) }
                     }
-                    Row(
-                        Modifier.align(Alignment.BottomStart).padding(start = Dimens.SafeH, bottom = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
-                    ) {
-                        T("▼ 值不值得看", 12.sp, Palette.T2, FontWeight.SemiBold)
-                        T("找类似", 12.sp, Palette.T3)
+                    if (!t.fromSource) {
+                        Row(
+                            Modifier.align(Alignment.BottomStart).padding(start = Dimens.SafeH, bottom = 18.dp),
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        ) {
+                            T("▼ 值不值得看", 12.sp, Palette.T2, FontWeight.SemiBold)
+                            T("找类似", 12.sp, Palette.T3)
+                        }
                     }
                 }
 
                 // ---------------- 第二屏 ----------------
-                Box(
-                    Modifier.fillMaxWidth().heightIn(min = pageH)
-                        .onFocusChanged { inSec2 = it.hasFocus }
-                        .drawBehind { drawRect(Brush.verticalGradient(0f to Bg.copy(alpha = 0.7f), 0.6f to Bg, 1f to Bg)) },
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 24.dp)) {
-                        MiniHead(t, p, Modifier.padding(start = Dimens.SafeH, end = Dimens.SafeH, bottom = 14.dp))
-                        WorthIt(t, mem)
-                        Similar(t, mem, r.similar, simReq)
+                if (!t.fromSource) {
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = pageH)
+                            .onFocusChanged { inSec2 = it.hasFocus }
+                            .drawBehind { drawRect(Brush.verticalGradient(0f to Bg.copy(alpha = 0.7f), 0.6f to Bg, 1f to Bg)) },
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 24.dp)) {
+                            MiniHead(t, p, Modifier.padding(start = Dimens.SafeH, end = Dimens.SafeH, bottom = 14.dp))
+                            WorthIt(t, mem)
+                            Similar(t, mem, r.similar, simReq)
+                        }
                     }
                 }
             }
@@ -367,7 +370,7 @@ private fun DoubanBox(t: Title, modifier: Modifier) {
 @Composable
 private fun Buttons(
     t: Title, p: Progress?, ref: PlayLine?, mem: FocusMemory, r: Route.Detail,
-    playReq: FocusRequester, epReq: FocusRequester, simReq: FocusRequester, linesReq: FocusRequester,
+    playReq: FocusRequester, simReq: FocusRequester, linesReq: FocusRequester,
     onBrowse: (Int, String?) -> Unit, modifier: Modifier,
 ) {
     val nav = LocalNav.current
@@ -380,7 +383,12 @@ private fun Buttons(
     val tg = if (p == null) Target(1, firstName, false) else Resume.target(t, p, ref?.episodes)
     val ep = tg?.ep ?: p!!.ep
     val epName = if (tg != null) tg.name else p!!.epName
-    val epLabel = tg?.text(t) ?: p!!.epText(t.name)
+    val rawEpLabel = tg?.text(t) ?: p!!.epText(t.name)
+    // 主按钮简洁集号：能提取集号时统一「第 N 集」，避免网盘长文件名把「线路」挤折到第二行
+    val epLabel = if (t.isEpisodic) {
+        val no = epName?.let { Eps.number(it, t.name) } ?: rawEpLabel.takeIf { it.startsWith("第") }?.let { null }
+        if (no != null) "第 $no 集" else rawEpLabel
+    } else rawEpLabel
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val (label, small) = when {
             dev.personal.tv.source.Sources.empty -> "先添加片源" to null
@@ -404,11 +412,11 @@ private fun Buttons(
                     }
                 }
             },
-            modifier = Modifier.focusRequester(playReq).remembered(mem, "play", isDefault = !r.similar),
+            modifier = Modifier.focusRequester(playReq).remembered(mem, "play", isDefault = !r.similar || t.fromSource),
             primary = n > 0,
         ) { fg ->
             Icon(Icons.Filled.PlayArrow, null, Modifier.size(15.dp), tint = fg)
-            T(label, 13.sp, fg, FontWeight.SemiBold)
+            T(label, 13.sp, fg, FontWeight.SemiBold, modifier = Modifier.widthIn(max = 170.dp))
             small?.let { T(it, 10.sp, fg.copy(alpha = 0.6f)) }
         }
         if (n == 0 && !searching && !dev.personal.tv.source.Sources.empty) {
@@ -417,21 +425,16 @@ private fun Buttons(
                 T(dev.personal.tv.source.Sources.name, 10.sp, fg.copy(alpha = 0.6f))
             }
         }
-        if (p != null && hasEpisodes(t, ref)) {
-            PillButton({ runCatching { epReq.requestFocus() } }, Modifier.remembered(mem, "eps")) { fg ->
-                Icon(Icons.AutoMirrored.Filled.List, null, Modifier.size(14.dp), tint = fg)
-                T("选集", 13.sp, fg, FontWeight.SemiBold)
-            }
-        } else {
-            val wished = t.id in Store.wish
-            PillButton({ Store.toggleWish(t.id); nav.toast(if (wished) "已移出想看" else "已加入想看 · 只存在这台电视上") }, Modifier.remembered(mem, "wish")) { fg ->
-                Icon(if (wished) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, null, Modifier.size(14.dp), tint = if (wished) Palette.Star else fg)
-                T(if (wished) "已想看" else "想看", 13.sp, fg, FontWeight.SemiBold)
-            }
+        val wished = t.id in Store.wish
+        PillButton({ Store.toggleWish(t.id); nav.toast(if (wished) "已移出想看" else "已加入想看 · 只存在这台电视上") }, Modifier.remembered(mem, "wish")) { fg ->
+            Icon(if (wished) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, null, Modifier.size(14.dp), tint = if (wished) Palette.Star else fg)
+            T(if (wished) "已想看" else "想看", 13.sp, fg, FontWeight.SemiBold)
         }
-        PillButton({ runCatching { simReq.requestFocus() } }, Modifier.remembered(mem, "sim")) { fg ->
-            Icon(Icons.Filled.Search, null, Modifier.size(14.dp), tint = fg)
-            T("找类似", 13.sp, fg, FontWeight.SemiBold)
+        if (!t.fromSource) {
+            PillButton({ runCatching { simReq.requestFocus() } }, Modifier.remembered(mem, "sim")) { fg ->
+                Icon(Icons.Filled.Search, null, Modifier.size(14.dp), tint = fg)
+                T("找类似", 13.sp, fg, FontWeight.SemiBold)
+            }
         }
         if (n > 0) {
             PillButton({ onBrowse(ep, epName) }, Modifier.focusRequester(linesReq).remembered(mem, "lines")) { fg ->
@@ -449,6 +452,7 @@ private fun Buttons(
  * [versions]：选集可以换成别的线路的名字显示（详情页用），不止一种时标题旁边有「换一套名字」。
  * onPlay(序号, 名字)：名字为 null 表示按序号。
  */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun EpisodeRow(
     t: Title, p: Progress?, line: PlayLine?, curReq: FocusRequester, mem: FocusMemory?,
@@ -470,7 +474,17 @@ fun EpisodeRow(
         tg?.name?.let { Eps.number(it, t.name) } ?: tg?.ep?.takeIf { tg.name == null } ?: no
     } ?: 1
     val state = rememberLazyListState(initialFirstVisibleItemIndex = (cur - 5).coerceAtLeast(0))
-    val spans = remember(total) { spans(total, 30) { a, b -> "${a + 1}–$b" } }
+    var lastCur by remember { mutableIntStateOf(cur) }
+    LaunchedEffect(cur) {
+        if (cur != lastCur) {
+            lastCur = cur
+            state.scrollToItem((cur - 5).coerceAtLeast(0))
+            // 播放器连看多集退回详情时，若原焦点记忆在旧集，则自动同步定位到最新观看集
+            if (mem != null && mem.lastKey?.startsWith("ep:") == true) mem.lastKey = "ep:$cur"
+        }
+    }
+    var curAttached by remember(cur) { mutableStateOf(false) }
+    val spans = remember(total) { spans(total, 20) { a, b -> "${a + 1}–$b" } }
     val jump = rememberJump(state)
     val headReq = remember { FocusRequester() }
     Column(modifier) {
@@ -484,6 +498,9 @@ fun EpisodeRow(
         EdgeScroll {
             LazyRow(
                 state = state,
+                modifier = Modifier
+                    .focusProperties { enter = { if (curAttached) curReq else FocusRequester.Default } }
+                    .focusGroup(),
                 contentPadding = PaddingValues(horizontal = Dimens.SafeH, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
@@ -497,6 +514,12 @@ fun EpisodeRow(
                             T("$ep", 10.sp, Palette.T3)
                         }
                     } else {
+                        if (ep == cur) {
+                            DisposableEffect(cur) {
+                                curAttached = true
+                                onDispose { curAttached = false }
+                            }
+                        }
                         var m = Modifier.size(54.dp, 34.dp)
                         if (ep == cur) m = m.focusRequester(curReq)
                         if (ep - 1 == jump.at) m = m.focusRequester(jump.req)
@@ -517,6 +540,7 @@ fun EpisodeRow(
  * 按线路里的分集名字排（综艺）：按钮宽度跟着名字走，聚焦时标题旁边显示完整名字。
  * 正片、加更（抢鲜版、沉浸版、纯享）、花絮（预告、直播回放、路透）分开放，标题旁边切换；默认在正片（上次看的是加更就在加更）。
  */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun NamedEpisodeRow(
     t: Title, p: Progress?, line: PlayLine, curReq: FocusRequester, mem: FocusMemory?,
@@ -548,6 +572,7 @@ private fun NamedEpisodeRow(
     }
     // 当前这一集不在显示的这组里（换了组）：「选集」按钮把焦点给这组的第一个
     val curK = shown.indexOf(cur - 1).let { if (it < 0) 0 else it }
+    var curAttached by remember(g, curK) { mutableStateOf(false) }
     val headReq = remember { FocusRequester() }
     Column(modifier) {
         // 从上面按钮按下来先落到选中的那个分组 / 分段上；分组按 OK 才换（焦点路过不换，免得列表在手底下变）
@@ -570,10 +595,19 @@ private fun NamedEpisodeRow(
         EdgeScroll {
             LazyRow(
                 state = state,
+                modifier = Modifier
+                    .focusProperties { enter = { if (curAttached) curReq else FocusRequester.Default } }
+                    .focusGroup(),
                 contentPadding = PaddingValues(horizontal = Dimens.SafeH, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 itemsIndexed(shown, key = { _, i -> "$i:${eps[i].name}" }) { k, i ->
+                    if (k == curK) {
+                        DisposableEffect(g, curK) {
+                            curAttached = true
+                            onDispose { curAttached = false }
+                        }
+                    }
                     val e = eps[i]
                     val ep = i + 1
                     val seen = watched != null && (ep < watched || (ep == watched && p!!.finishedEp))
@@ -608,11 +642,11 @@ private fun EpHeader(enter: FocusRequester?, content: @Composable androidx.compo
 /** 列表里的一段 [from, to)，按钮上显示 [label] */
 internal class Span(val from: Int, val to: Int, val label: String)
 
-/** 超过 1.5 段才分段；最后一段太短的并进前一段 */
+/** 超过 size + 4 即分段（如 25+ 集按每 20 集一段）；最后一段过短（<= 4）才并进前一段 */
 internal fun spans(n: Int, size: Int, label: (Int, Int) -> String): List<Span> {
-    if (n <= size * 3 / 2) return emptyList()
+    if (n <= size + 4) return emptyList()
     val starts = (0 until n step size).toMutableList()
-    if (n - starts.last() < size / 3) starts.removeAt(starts.lastIndex)
+    if (starts.size > 1 && n - starts.last() <= 4) starts.removeAt(starts.lastIndex)
     return starts.mapIndexed { k, a -> val b = starts.getOrNull(k + 1) ?: n; Span(a, b, label(a, b)) }
 }
 
@@ -814,15 +848,26 @@ private fun HeatTile(color: Color, src: String, num: Int, text: String?) {
 // 找类似：四个来源可切换
 // ---------------------------------------------------------------------------
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun Similar(t: Title, mem: FocusMemory, focusFirst: Boolean, simReq: FocusRequester) {
     val nav = LocalNav.current
     var src by rememberSaveable { mutableStateOf(SimilarSource.ALSO_LIKED) }
+    val srcReqs = remember { SimilarSource.entries.associateWith { FocusRequester() } }
     val list = Catalog.similar(t, src)
     SectionTitle("找类似", size = 15.sp, modifier = Modifier.padding(start = Dimens.SafeH, top = 4.dp)) {
-        Row(Modifier.padding(start = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.padding(start = 12.dp)
+                .focusProperties { enter = { srcReqs.getValue(src) } }
+                .focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             SimilarSource.entries.forEach { s ->
-                Chip(s.label, src == s, { src = s }, Modifier.remembered(mem, "src:${s.name}"), size = 9.5.sp, height = 19.dp, onFocus = { src = s })
+                Chip(
+                    s.label, src == s, { src = s },
+                    Modifier.focusRequester(srcReqs.getValue(s)).remembered(mem, "src:${s.name}"),
+                    size = 9.5.sp, height = 19.dp,
+                )
             }
         }
     }

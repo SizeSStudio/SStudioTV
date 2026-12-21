@@ -172,4 +172,17 @@ class EpsTest {
         assertEquals(0, Eps.indexOf(eps("繁花.S01E01.2160p.mp4", "繁花.S01E02.2160p.mp4"), "[1.27GB] (2023) 繁花.Blossoms.S01E01.2023.2160p.WEB-DL.HEVC.AAC.2.0-NHDWEB.mp4", t))
         assertEquals(5, Eps.number("第5集", t))
     }
+
+    @Test
+    fun netdiskBracketedSeasonTitleStaysNumeric() {
+        val t = "庆余年 第一季"
+        val line = eps(
+            "01 【庆余年I 2019 4K HDR 46集全】",
+            "02 【庆余年I 2019 4K HDR 46集全】",
+            "03 【庆余年I 2019 4K HDR 46集全】",
+        )
+        assertEquals(listOf(1, 2, 3), line.map { Eps.number(it.name, t) })
+        assertTrue(Eps.numeric(line, t))
+        assertEquals(listOf("1", "2", "3"), line.map { Eps.label(it.name, t) })
+    }
 }
