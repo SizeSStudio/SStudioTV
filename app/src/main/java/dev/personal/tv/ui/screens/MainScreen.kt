@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -58,12 +59,19 @@ fun MainScreen() {
     val nav = LocalNav.current
     val ctx = LocalContext.current
     val tabReqs = remember { Tab.entries.associateWith { FocusRequester() } }
+    var topBarFocused by remember { mutableStateOf(false) }
     var lastExitBackAt by remember { mutableLongStateOf(0L) }
-    BackHandler(enabled = nav.tab != Tab.HOME) {
+    // 1. 内容区深处（首页热门/继续观看、找片网格/站点、想看、直播）：按 1 下 Back 直接回到顶栏当前 Tab，免爬楼
+    BackHandler(enabled = !topBarFocused && nav.menu == null) {
+        runCatching { tabReqs.getValue(nav.tab).requestFocus() }
+    }
+    // 2. 焦点已在顶栏且在非首页 Tab：再按 Back 切回「首页」
+    BackHandler(enabled = topBarFocused && nav.tab != Tab.HOME && nav.menu == null) {
         nav.selectTab(Tab.HOME)
         runCatching { tabReqs.getValue(Tab.HOME).requestFocus() }
     }
-    BackHandler(enabled = nav.tab == Tab.HOME && nav.menu == null) {
+    // 3. 焦点已在顶栏「首页」：2 秒内双击 Back 才退出 App（防误退）
+    BackHandler(enabled = topBarFocused && nav.tab == Tab.HOME && nav.menu == null) {
         val now = System.currentTimeMillis()
         if (now - lastExitBackAt < 2_000L) {
             (ctx as? Activity)?.finish()
@@ -84,7 +92,7 @@ fun MainScreen() {
                 Tab.LIVE -> LiveScreen(mem)
             }
         }
-        TopBar(mem, tabReqs)
+        TopBar(mem, tabReqs, onFocusChanged = { topBarFocused = it })
     }
 }
 
@@ -93,12 +101,15 @@ fun MainScreen() {
  * - 彻底移除主导航外层大胶囊托盘以及「搜索 / 设置」常态描边外壳；
  * - 未聚焦态为无框干净排版文字与图标，当前选中 Tab 以纯白加粗 + 底部极细短高亮指示条标识；
  * - 仅遥控器聚焦态浮现 10dp 电影感圆角矩形丝光白高亮；
- * - Tab 聚焦加 240ms 停留防抖：快速横穿去「搜索 / 设置」时不串台、不触发中间页加载、不篡改返回落点。
+ * - Tab 聚焦加 240ms 停留防抖：快速横穿去「搜索 / 设置」时不串台、不触发中间页加载、不篡改返回落点；
+ * - 首尾左右环绕：「搜索」按 ← 直达最右「设置」，「设置」按 → 直回最左「搜索」。
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun TopBar(mem: FocusMemory, tabReqs: Map<Tab, FocusRequester>) {
+private fun TopBar(mem: FocusMemory, tabReqs: Map<Tab, FocusRequester>, onFocusChanged: (Boolean) -> Unit) {
     val nav = LocalNav.current
+    val searchReq = remember { FocusRequester() }
+    val settingsReq = remember { FocusRequester() }
     var hoveredTab by remember { mutableStateOf<Tab?>(null) }
     LaunchedEffect(hoveredTab) {
         val h = hoveredTab ?: return@LaunchedEffect
@@ -107,20 +118,23 @@ private fun TopBar(mem: FocusMemory, tabReqs: Map<Tab, FocusRequester>) {
         nav.selectTab(h)
     }
     Row(
-        Modifier.fillMaxWidth().padding(start = Dimens.SafeH, end = Dimens.SafeH, top = 18.dp).heightIn(min = 38.dp),
+        Modifier.fillMaxWidth()
+            .padding(start = Dimens.SafeH, end = Dimens.SafeH, top = 18.dp)
+            .heightIn(min = 38.dp)
+            .onFocusChanged { onFocusChanged(it.hasFocus) },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            Modifier
-                .focusProperties { enter = { tabReqs.getValue(nav.tab) } }
-                .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            // 搜索：常态无框无底，聚焦才浮现 10dp 圆角矩形白底黑字
+            // 搜索：常态无框无底，聚焦才浮现 10dp 圆角矩形白底黑字；按 ← 环绕直达最右「设置」
             Focusable(
                 onClick = { hoveredTab = null; nav.openSearch() },
-                modifier = Modifier.remembered(mem, "tab:search"),
+                modifier = Modifier
+                    .focusRequester(searchReq)
+                    .focusProperties { left = settingsReq }
+                    .remembered(mem, "tab:search"),
                 corner = 10.dp, scale = 1.04f, ring = false,
                 onFocus = { hoveredTab = null },
             ) { f ->
@@ -142,7 +156,11 @@ private fun TopBar(mem: FocusMemory, tabReqs: Map<Tab, FocusRequester>) {
                     .background(Color.White.copy(alpha = 0.14f)),
             )
             // 主导航：彻底无外层胶囊托盘，未选柔灰白、当前选中纯白加粗 + 2dp 底部短高亮指示条
+            // 仅将 focusGroup 挂在 4 个 Tab 上，避免「设置 → 搜索」环绕被 enter 重定向到当前 Tab
             Row(
+                Modifier
+                    .focusProperties { enter = { tabReqs.getValue(nav.tab) } }
+                    .focusGroup(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -198,7 +216,10 @@ private fun TopBar(mem: FocusMemory, tabReqs: Map<Tab, FocusRequester>) {
             Box(Modifier.padding(horizontal = 4.dp), contentAlignment = Alignment.Center) { Clock() }
             Focusable(
                 onClick = { hoveredTab = null; nav.openSettings() },
-                modifier = Modifier.remembered(mem, "tab:settings"),
+                modifier = Modifier
+                    .focusRequester(settingsReq)
+                    .focusProperties { right = searchReq }
+                    .remembered(mem, "tab:settings"),
                 corner = 10.dp, scale = 1.04f, ring = false,
                 onFocus = { hoveredTab = null },
             ) { f ->

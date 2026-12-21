@@ -248,7 +248,17 @@ fun AppNav() {
         EdgeScroll(40.dp) {
             Box(
                 Modifier.fillMaxSize().onPreviewKeyEvent {
-                    if (it.type == KeyEventType.KeyDown) UserInput.mark()
+                    if (it.type == KeyEventType.KeyDown) {
+                        UserInput.mark()
+                        // 物理遥控器自带「设置」键：全局一键直达设置页（已在设置页则不重复入栈）
+                        if (it.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_SETTINGS && it.nativeKeyEvent.repeatCount == 0) {
+                            if (nav.stack.lastOrNull() != Route.Settings) {
+                                nav.closeMenu()
+                                nav.openSettings()
+                            }
+                            return@onPreviewKeyEvent true
+                        }
+                    }
                     false
                 },
             ) {

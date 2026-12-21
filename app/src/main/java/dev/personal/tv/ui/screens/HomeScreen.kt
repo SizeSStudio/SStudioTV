@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -216,23 +215,6 @@ fun HomeScreen(mem: FocusMemory) {
     var cwH by remember { mutableIntStateOf(0) }
     val shift by animateFloatAsState(if (hotFocused) -cwH.toFloat() else 0f, tween(if (dev.personal.tv.data.DeviceTier.lowEnd) 160 else 240, easing = EaseOut), label = "rows")
     val cwAlpha by animateFloatAsState(if (hotFocused) 0f else 1f, tween(if (dev.personal.tv.data.DeviceTier.lowEnd) 120 else 180), label = "cw")
-
-    // 首页分级返回：在「最近热门」深处或继续观看非首卡按返回先回焦顶部首卡，已在首卡/顶栏才交由 MainScreen 双击退出
-    val canReturnToFirst = (hotFocused && (cw.isNotEmpty() || (hot.isNotEmpty() && focusedId != hot.first().id))) ||
-        (!hotFocused && cw.isNotEmpty() && focusedId != null && focusedId != cw.first().first.id)
-    BackHandler(enabled = actionTrigger == null && nav.menu == null && canReturnToFirst) {
-        val targetId = cw.firstOrNull()?.first?.id ?: hot.firstOrNull()?.id
-        val targetKey = when {
-            cw.isNotEmpty() -> "cw:${cw.first().first.id}"
-            hot.isNotEmpty() -> "hot:${hot.first().id}"
-            else -> null
-        }
-        if (targetKey != null) {
-            focusedId = targetId
-            restoreKey = targetKey
-            restoreTick++
-        }
-    }
 
     Box(Modifier.fillMaxSize()) {
         Crossfade(backdrop, animationSpec = tween(dev.personal.tv.data.DeviceTier.crossfadeMs), label = "backdrop") { a ->

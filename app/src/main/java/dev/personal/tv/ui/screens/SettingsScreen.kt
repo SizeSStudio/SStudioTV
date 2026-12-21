@@ -42,6 +42,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -125,12 +126,14 @@ fun SettingsScreen() {
         horizontalArrangement = Arrangement.spacedBy(36.dp),
     ) {
         // ---------------- 左：常规 ----------------
-        // 字放大以后一屏放不下：可以滚，焦点移过去自动滚到
+        // 字放大以后一屏放不下：可以滚，焦点移过去自动滚到；底部加柔和渐变消腰斩感并留出滚动底边距
+        Box(Modifier.width(330.dp).fillMaxHeight()) {
         Column(
-            Modifier.width(330.dp).fillMaxHeight()
+            Modifier.fillMaxSize()
                 .focusProperties { enter = { leftReqs[leftLastKey] ?: first } }
                 .focusGroup()
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             T("设置", 22.sp, weight = FontWeight.Bold, modifier = Modifier.padding(bottom = 14.dp, start = 12.dp))
@@ -220,6 +223,11 @@ fun SettingsScreen() {
             ) { fg -> T("›", 16.sp, fg) }
             // 最后一行聚焦时下面留点空，第二行字不贴着屏幕边
             androidx.compose.foundation.layout.Spacer(Modifier.height(28.dp))
+        }
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(26.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Palette.Bg))),
+        )
         }
 
         // ---------------- 右：线路偏好 ----------------

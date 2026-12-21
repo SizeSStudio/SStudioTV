@@ -64,7 +64,7 @@ assert_text "$OUT/01-home.xml" "直播" "TopBar has 直播 tab"
 assert_text "$OUT/01-home.xml" "设置" "TopBar has explicit 设置 label"
 assert_no_text "$OUT/01-home.xml" "☰" "No cryptic ☰ menu glyph on Home"
 
-echo "=== [3/6] D-Pad Navigate -> Find Screen ==="
+echo "=== [3/6] D-Pad Navigate -> Find Screen & Unified Filter Dialog ==="
 $ADB shell input keyevent KEYCODE_DPAD_UP
 sleep 0.5
 $ADB shell input keyevent KEYCODE_DPAD_RIGHT
@@ -72,8 +72,7 @@ sleep 2
 $ADB exec-out screencap -p > "$OUT/02-find.png"
 dump_ui "$OUT/02-find.xml"
 assert_text "$OUT/02-find.xml" "豆瓣找片" "Find screen renders 豆瓣找片"
-assert_text "$OUT/02-find.xml" "近期热门" "Find chip 近期热门 present"
-assert_text "$OUT/02-find.xml" "综合" "Find chip 综合 present without truncation"
+assert_text "$OUT/02-find.xml" "筛选 · 近期热门" "Find unified filter button shows 筛选 · 近期热门"
 
 echo "=== [4/6] D-Pad Navigate -> Search Screen ==="
 $ADB shell input keyevent KEYCODE_DPAD_LEFT
