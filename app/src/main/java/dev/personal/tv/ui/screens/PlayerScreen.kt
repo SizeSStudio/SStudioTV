@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -36,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -145,11 +147,22 @@ fun PlayerScreen(r: Route.Player) {
     var barFocused by remember { mutableStateOf(false) }
     // 线路面板里上次停的那一行（关了再开还回到那儿；没有就是当前线路）
     var sheetFocus by remember { mutableStateOf<String?>(null) }
-    // 快进快退手势：单击 ±10 秒；按住预览目标位置，松手才提交一次
+    // 快进快退手势：单击连按 350ms 累加防抖一次提交；按住预览目标位置，松手才提交一次
     val gesture = remember { SeekGesture() }
     var preview by remember { mutableStateOf<Long?>(null) }
+    var previewDeltaMs by remember { mutableLongStateOf(0L) }
     var holding by remember { mutableStateOf(false) }
-    fun cancelSeek() { gesture.cancel(); preview = null; holding = false }
+    var tapTick by remember { mutableIntStateOf(0) }
+    fun syncPreview() {
+        preview = gesture.shownTargetMs
+        previewDeltaMs = gesture.shownDeltaMs
+    }
+    fun cancelSeek() {
+        gesture.cancel()
+        preview = null
+        previewDeltaMs = 0L
+        holding = false
+    }
     val idle = !controls && !sheet && !strip && ps.fail == null && !ps.endedFinal
     // 续播时 posMs 一开始就是上次的位置、playing 是 playWhenReady，都不能说明有画面；线路真起播了才算
     val hasPicture = ps.phase == PlaySession.Phase.PLAY
@@ -161,14 +174,26 @@ fun PlayerScreen(r: Route.Player) {
 
     val catcher = remember { FocusRequester() }
     val playReq = remember { FocusRequester() }
+    val epBtnReq = remember { FocusRequester() }
     val barReq = remember { FocusRequester() }
     val epReq = remember { FocusRequester() }
+    var wasStrip by remember { mutableStateOf(false) }
 
     // 按主页键、进屏保：暂停（不然在后台接着出声）；回来时停在暂停、把控制条亮出来
     OnAppHidden(onHide = { cancelSeek(); ps.onHidden() }, onShow = { ps.onShown(); controls = true })
     LaunchedEffect(ps.notice) { ps.notice?.let { nav.toast(it); ps.notice = null } }
-    LaunchedEffect(controls, lastInput, sheet, strip, ps.playing, holding) {
-        if (controls && !sheet && !strip && ps.playing && !holding) { delay(5000); controls = false }
+    LaunchedEffect(controls, lastInput, sheet, strip, ps.playing, holding, tapTick) {
+        if (controls && !sheet && !strip && ps.playing && !holding && !gesture.tapActive) { delay(5000); controls = false }
+    }
+    // 短按连点累加防抖：停手 350ms 后一次性提交 seek，避免每按一下都触发解码缓冲
+    LaunchedEffect(tapTick) {
+        if (tapTick == 0 || !gesture.tapActive) return@LaunchedEffect
+        delay(SeekGesture.TAP_DEBOUNCE_MS)
+        if (!gesture.active && gesture.tapActive) {
+            val target = gesture.commitTap()
+            syncPreview()
+            if (target != null && seekOk) ps.seekTo(target)
+        }
     }
     // 手势进行中画面没了、弹了面板、出错等：丢弃预览，不提交
     LaunchedEffect(seekOk) { if (!seekOk) cancelSeek() }
@@ -180,9 +205,17 @@ fun PlayerScreen(r: Route.Player) {
     LaunchedEffect(controls, strip) {
         if (controls && !strip) {
             withFrameNanos { }
-            runCatching { if (focusBar) barReq.requestFocus() else playReq.requestFocus() }
+            val targetReq = when {
+                focusBar -> barReq
+                wasStrip -> epBtnReq
+                else -> playReq
+            }
+            if (runCatching { targetReq.requestFocus() }.isFailure && targetReq !== playReq) {
+                runCatching { playReq.requestFocus() }
+            }
             focusBar = false
         }
+        wasStrip = strip
     }
     LaunchedEffect(strip) { if (strip) { withFrameNanos { }; runCatching { epReq.requestFocus() } } }
 
@@ -195,9 +228,9 @@ fun PlayerScreen(r: Route.Player) {
         }
     }
     // 仅拦截实际展开的浮层或手势；出错态（ps.fail != null）与播完态直接放行单按退出，绝不锁死返回键
-    BackHandler(enabled = gesture.active || sheet || strip || controls) {
+    BackHandler(enabled = gesture.anyActive || sheet || strip || controls) {
         when {
-            gesture.active -> cancelSeek()
+            gesture.anyActive -> cancelSeek()
             sheet -> sheet = false
             strip -> strip = false
             else -> controls = false
@@ -228,25 +261,36 @@ fun PlayerScreen(r: Route.Player) {
             }
             val dirKey = it.key == Key.DirectionLeft || it.key == Key.DirectionRight
             // 方向键：空闲、或焦点在进度条上时才是快进快退（焦点在按钮上时左右是挪焦点）；手势进行中不管焦点在哪
-            val seekKey = seekDir != 0 && seekOk && (!dirKey || idle || barFocused || gesture.active)
+            val seekKey = seekDir != 0 && seekOk && (!dirKey || idle || barFocused || gesture.anyActive)
             if (seekKey) {
                 val now = System.nanoTime() / 1_000_000
                 val live = ps.player.isCurrentMediaItemLive
                 val seekable = !live && (ps.durMs <= 0 || ps.player.isCurrentMediaItemSeekable)
                 if (down) {
-                    val wasActive = gesture.active
+                    val wasActive = gesture.anyActive
                     if (gesture.down(it.key, seekDir, now, ps.player.currentPosition, ps.durMs, seekable)) {
-                        preview = if (gesture.previewing) gesture.targetMs else null
+                        syncPreview()
                         holding = true
                         if (!wasActive) { if (dirKey && idle) focusBar = true; controls = true }
                     }
                 } else if (up && gesture.active) {
-                    gesture.up(it.key, ps.player.currentPosition)?.let { target ->
-                        val d = ((target - ps.player.currentPosition) / 1000.0).roundToInt()
-                        if (d != 0) ps.seekBy(d)
+                    val wasPreviewing = gesture.previewing
+                    val dir = gesture.dir
+                    val committed = gesture.up(it.key, ps.player.currentPosition)
+                    if (committed != null) {
+                        if (wasPreviewing) {
+                            val d = ((committed - ps.player.currentPosition) / 1000.0).roundToInt()
+                            if (d != 0) ps.seekBy(d)
+                        } else {
+                            // 短按进入 350ms 累加防抖窗口，停手后单次 seek
+                            if (gesture.accumulateTap(dir, now, ps.player.currentPosition, ps.durMs, seekable)) {
+                                tapTick++
+                            }
+                        }
                     }
                     // 别的键的松开不结束手势：还在按着原来的键，预览和超时检查都要保留
-                    if (!gesture.active) { preview = null; holding = false }
+                    if (!gesture.active) holding = false
+                    syncPreview()
                 }
                 true
             } else when (it.key) {
@@ -478,9 +522,9 @@ fun PlayerScreen(r: Route.Player) {
                                 when {
                                     ps.fail != null -> ps.retry()
                                     ps.askContinue -> ps.keepWatching()
-                                    // 有画面了：OK 一下就暂停 / 继续，同时露出控制栏（焦点在播放键，再按还是暂停 / 继续）
-                                    hasPicture || ps.status == null && ps.line != null -> { ps.togglePlay(); controls = true }
-                                    else -> controls = true
+                                    // 有画面了：OK 一下就暂停 / 继续，同时露出控制栏（加载态未出画面时不弹空控制栏）
+                                    hasPicture -> { ps.togglePlay(); controls = true }
+                                    else -> Unit
                                 }
                             }
                             true
@@ -488,11 +532,12 @@ fun PlayerScreen(r: Route.Player) {
                         // 明确是要登录网盘才播不了：下键 = 用户自己决定去登录（不自动弹扫码），回来接着这一集这条线路这个位置
                         Key.DirectionDown -> {
                             if (down && !ps.askContinue) {
-                                if (ps.loginRequired) nav.openPansFromPlayer(ps.ep, ps.epName, ps.loginTarget(), ps.here()) else controls = true
+                                if (ps.loginRequired) nav.openPansFromPlayer(ps.ep, ps.epName, ps.loginTarget(), ps.here())
+                                else if (hasPicture) controls = true
                             }
                             true
                         }
-                        Key.DirectionUp -> { if (down && !ps.askContinue) controls = true; true }
+                        Key.DirectionUp -> { if (down && !ps.askContinue && hasPicture) controls = true; true }
                         // 有画面时左右由上面的快进快退手势处理；没画面时右键去线路面板
                         Key.DirectionRight -> {
                             if (down && !(hasPicture && ps.fail == null)) { ps.discover(); sheet = true }
@@ -525,6 +570,21 @@ fun PlayerScreen(r: Route.Player) {
                             ps.playEpisode(e, name); strip = false
                         }
                     }
+                    if (preview != null) {
+                        val deltaSec = (previewDeltaMs / 1000.0).roundToInt()
+                        val sign = if (deltaSec >= 0) "+" else "-"
+                        val absSec = kotlin.math.abs(deltaSec)
+                        val hudText = "$sign${fmtTime(absSec)}  ·  ${fmtTime(shownPos)}"
+                        Box(Modifier.fillMaxWidth().padding(bottom = 10.dp), contentAlignment = Alignment.Center) {
+                            FloatingBubble(
+                                hudText,
+                                fontSize = 15.sp,
+                                horizontalPadding = 18.dp,
+                                verticalPadding = 8.dp,
+                                lines = 1,
+                            )
+                        }
+                    }
                     Row(Modifier.fillMaxWidth().padding(bottom = 7.dp)) {
                         T(fmtTime(shownPos), 11.sp, if (preview != null) Palette.T1 else Palette.T2, if (preview != null) FontWeight.SemiBold else FontWeight.Normal)
                         Spacer(Modifier.weight(1f))
@@ -536,10 +596,11 @@ fun PlayerScreen(r: Route.Player) {
                         upReq = epReq.takeIf { strip },
                         onFocus = { barFocused = it },
                         onConfirm = {
-                            if (gesture.active && preview != null) {
-                                val target = preview!!
-                                cancelSeek()
-                                ps.seekTo(target)
+                            if (gesture.anyActive && preview != null) {
+                                val target = gesture.commitNow()
+                                syncPreview()
+                                holding = false
+                                if (target != null) ps.seekTo(target)
                                 if (!ps.playing) ps.togglePlay()
                             } else {
                                 ps.togglePlay()
@@ -547,7 +608,7 @@ fun PlayerScreen(r: Route.Player) {
                         },
                     )
                     ControlButtons(
-                        t, ps, playReq,
+                        t, ps, playReq, epBtnReq,
                         onEpisodes = { strip = true },
                         onLines = { controls = false; ps.discover(); sheet = true },
                         onNext = { ps.playNext() },
@@ -571,6 +632,8 @@ fun PlayerScreen(r: Route.Player) {
             val at = (ps.here() / 1000).toInt()
             LineSheet(ps, at, sheetFocus, onFocusRow = { sheetFocus = it }, onClose = { sheet = false }) { l ->
                 sheet = false; sheetFocus = null
+                // 点击当前正在正常播放的线路时仅收起面板，不重播也不弹假切换提示
+                if (l.key == ps.line?.key && ps.fail == null) return@LineSheet
                 ps.switchLine(l)
                 nav.toast("已切换到 ${dev.personal.tv.source.SourceSearch.siteLabel(l.siteName)} · ${l.flag}" + if (at > 0) "，从 ${fmtTime(at)} 继续" else "")
             }
@@ -621,7 +684,7 @@ private fun SeekBar(
 
 @Composable
 private fun ControlButtons(
-    t: Title, ps: PlaySession, playReq: FocusRequester,
+    t: Title, ps: PlaySession, playReq: FocusRequester, epBtnReq: FocusRequester,
     onEpisodes: () -> Unit, onLines: () -> Unit, onNext: () -> Unit,
 ) {
     val nav = LocalNav.current
@@ -638,7 +701,7 @@ private fun ControlButtons(
         }
         // 下一集紧挨播放键：呼出控制栏只需右移一格即可快速切集
         ps.nextName?.let { n -> if (t.isEpisodic) CtlChip("下一集 · " + ps.nextText(n), emphasized = true) { onNext() } }
-        if (t.isEpisodic && ps.episodeCount > 1) CtlChip("选集") { onEpisodes() }
+        if (t.isEpisodic && ps.episodeCount > 1) CtlChip("选集", modifier = Modifier.focusRequester(epBtnReq)) { onEpisodes() }
         if (!ps.discovered || ps.set.lines.isNotEmpty()) CtlChip(if (ps.discovered) "线路 ${ps.set.lines.size}" else "线路") { onLines() }
         Spacer(Modifier.weight(1f))
         CtlChip("倍速 ${"%.2f".format(ps.speed).trimEnd('0').trimEnd('.')}×", lit = ps.speed != 1f) {
@@ -652,8 +715,8 @@ private fun ControlButtons(
 }
 
 @Composable
-private fun CtlChip(text: String, lit: Boolean = false, emphasized: Boolean = false, onClick: () -> Unit) {
-    Focusable(onClick, corner = 9.dp, scale = 1.04f, ring = false) { f ->
+private fun CtlChip(text: String, modifier: Modifier = Modifier, lit: Boolean = false, emphasized: Boolean = false, onClick: () -> Unit) {
+    Focusable(onClick, modifier, corner = 9.dp, scale = 1.04f, ring = false) { f ->
         val surface = when {
             f -> Modifier.focusBubbleSurface(9.dp)
             emphasized -> Modifier.background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(9.dp))
@@ -688,7 +751,12 @@ private fun LineSheet(ps: PlaySession, pos: Int, prior: String?, onFocusRow: (St
     val first = remember { FocusRequester() }
     val set = ps.set
     val cur = ps.line
-    val allLines = Lines.ordered(set, cur?.key, emptyList())
+    // 复用与 LineBrowser 一致的冻结顺序：已列出的线路不因后台搜源重排跳动，新到达的只追加到末尾
+    val frozenKeys = remember { mutableStateListOf<String>().also { ks -> ks += Lines.ordered(set, cur?.key, emptyList()).map { it.key } } }
+    LaunchedEffect(set.lines.size, cur?.key) {
+        Lines.ordered(set, cur?.key, emptyList()).forEach { if (it.key !in frozenKeys) frozenKeys.add(it.key) }
+    }
+    val allLines = frozenKeys.mapNotNull { k -> set.lines.firstOrNull { it.key == k } }
     val showFilters = allLines.size > 12
     val panCount = allLines.count { Lines.panOf(it.flag) != null }
     val directCount = allLines.count { it.direct && Lines.panOf(it.flag) == null }
@@ -711,9 +779,9 @@ private fun LineSheet(ps: PlaySession, pos: Int, prior: String?, onFocusRow: (St
         Modifier.width(340.dp).fillMaxHeight()
             .glassDrawer()
             .onKeyEvent { e ->
-                // 左键移不动了就收起面板
+                // 仅在「线路」Tab 且左键无法继续移焦点时收起面板；在「声音」Tab 按左避免误关抽屉
                 if (e.key == Key.DirectionLeft && e.type == KeyEventType.KeyDown) {
-                    if (!focus.moveFocus(FocusDirection.Left)) onClose()
+                    if (!focus.moveFocus(FocusDirection.Left) && tab == 0) onClose()
                     true
                 } else false
             }
@@ -757,7 +825,7 @@ private fun LineSheet(ps: PlaySession, pos: Int, prior: String?, onFocusRow: (St
                     if (allLines.isEmpty() && !set.done) "正在找线路…" else "找到 ${allLines.size} 条线路" + if (!set.done) " · 还在搜 ${set.searched}/${set.total}" else " · ${set.total} 个站点",
                     9.5.sp, Palette.T3, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
                 )
-                LazyColumn(Modifier.weight(1f), state = listState) {
+                LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(bottom = 16.dp)) {
                     items(lines, key = { it.key }) { l ->
                         val isCur = l.key == cur?.key
                         val bad = set.failed[l.key]
@@ -783,8 +851,8 @@ private fun LineSheet(ps: PlaySession, pos: Int, prior: String?, onFocusRow: (St
             }
         }
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Hint("OK", if (pos > 0) "切换，从 ${fmtTime(pos)} 继续" else "切换", 9.5.sp)
-            Hint("◀", "收起", 9.5.sp)
+            Hint("OK", if (tab == 1) "切换开关" else if (pos > 0) "切换，从 ${fmtTime(pos)} 继续" else "切换", 9.5.sp)
+            Hint(if (tab == 0) "◀" else "返回", "收起", 9.5.sp)
         }
     }
 }

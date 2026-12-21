@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -26,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,12 +101,19 @@ fun SourcesScreen() {
         lastSize = Sources.list.size
     }
 
-    // 当前片源的概况
+    // 当前片源的概况（加载失败时支持按 OK 重试）
     var info by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Sources.url) {
-        info = null
+    var failed by remember { mutableStateOf(false) }
+    var reloadTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Sources.url, reloadTick) {
+        info = null; failed = false
         if (Sources.empty) return@LaunchedEffect
-        info = try { summary(Sources.config()) } catch (e: Throwable) { "加载失败：${e.message?.take(60)}" }
+        try {
+            info = summary(Sources.config())
+        } catch (e: Throwable) {
+            failed = true
+            info = "加载失败：${e.message?.take(60)} · 按 OK 重试"
+        }
     }
 
     var typing by remember { mutableStateOf(false) }
@@ -151,12 +160,19 @@ fun SourcesScreen() {
                 else "当前「${Sources.name}」${info?.let { " · $it" } ?: " · 加载中…"}",
                 11.sp, Palette.T2, lines = 2, modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 14.dp),
             )
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 items(Sources.list, key = { it.url }) { e ->
                     val cur = e.url == Sources.url
                     Focusable(
                         onClick = {
-                            if (!cur) { Sources.select(e); nav.toast("已切换到「${e.name}」，线路会重新找") }
+                            if (!cur) {
+                                Sources.select(e)
+                                nav.toast("已切换到「${e.name}」，线路会重新找")
+                            } else if (failed) {
+                                Sources.reload()
+                                reloadTick++
+                                nav.toast("正在重新加载「${e.name}」…")
+                            }
                         },
                         modifier = Modifier.fillMaxWidth().remembered(mem, "src:${e.url}", isDefault = cur)
                             .then(if (cur) Modifier.focusRequester(first) else Modifier)

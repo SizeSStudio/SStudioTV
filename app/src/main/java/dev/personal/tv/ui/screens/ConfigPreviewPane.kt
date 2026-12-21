@@ -1,18 +1,20 @@
 package dev.personal.tv.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -21,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,6 +36,7 @@ import dev.personal.tv.ui.LocalNav
 import dev.personal.tv.ui.components.Focusable
 import dev.personal.tv.ui.components.Hint
 import dev.personal.tv.ui.components.T
+import dev.personal.tv.ui.components.focusBubbleSurface
 import dev.personal.tv.ui.theme.Dimens
 import dev.personal.tv.ui.theme.Palette
 import kotlinx.coroutines.CancellationException
@@ -62,7 +64,11 @@ fun ConfigPreviewPane(entry: Sources.Entry, onExit: () -> Unit) {
     var expanded by remember(show) { mutableStateOf<PlayFlag?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
-    var gen by remember { mutableStateOf(0) } // 每次换层 / 刷新焦点用
+    var gen by remember { mutableIntStateOf(0) } // 每次换层 / 刷新焦点用
+    // 记住每一层进入时的位置，按返回退回上一层时焦点精准落回原项
+    var siteIdx by remember { mutableIntStateOf(0) }
+    var showIdx by remember { mutableIntStateOf(0) }
+    var flagIdx by remember { mutableIntStateOf(0) }
     val seq = remember { intArrayOf(0) }
 
     fun msg(e: Throwable) = if (e is TimeoutCancellationException) "超时了，站点没响应" else e.message?.take(80) ?: e.javaClass.simpleName
@@ -122,17 +128,19 @@ fun ConfigPreviewPane(entry: Sources.Entry, onExit: () -> Unit) {
                 expanded != null -> {
                     val f = expanded!!
                     T("${f.name} · 全部 ${f.episodes.size} 集", 13.sp, Palette.T2)
-                    LazyColumn { items(f.episodes.size) { i ->
+                    LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) { items(f.episodes.size) { i ->
                         Row_(i == 0, anchor) { foc -> T(f.episodes[i].name, 12.sp, if (foc) Palette.Bg else Palette.T1) }
                     } }
                 }
                 show != null -> {
                     val fl = flags.orEmpty()
+                    val targetIdx = flagIdx.coerceIn(0, (fl.size - 1).coerceAtLeast(0))
+                    val state = rememberLazyListState(initialFirstVisibleItemIndex = (targetIdx - 2).coerceAtLeast(0))
                     if (fl.isEmpty() && err == null) T("这部片没有集目录", 12.sp, Palette.T3, modifier = Modifier.padding(12.dp))
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    LazyColumn(state = state, contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         items(fl.size) { i ->
                             val f = fl[i]
-                            Row_(i == 0, anchor, onClick = { expanded = f; gen++ }) { foc ->
+                            Row_(i == targetIdx, anchor, onClick = { flagIdx = i; expanded = f; gen++ }) { foc ->
                                 T("${f.name} · ${f.episodes.size} 集 · OK 查看全部", 13.sp, if (foc) Palette.Bg else Palette.T1, FontWeight.SemiBold)
                                 T(
                                     f.episodes.take(12).joinToString("  ") { it.name } + if (f.episodes.size > 12) " …" else "",
@@ -144,12 +152,15 @@ fun ConfigPreviewPane(entry: Sources.Entry, onExit: () -> Unit) {
                 }
                 site != null -> {
                     val list = shows.orEmpty()
+                    val targetIdx = showIdx.coerceIn(0, (list.size - 1).coerceAtLeast(0))
+                    val state = rememberLazyListState(initialFirstVisibleItemIndex = (targetIdx - 2).coerceAtLeast(0))
                     if (list.isEmpty() && err == null) T("这个站点首页没有内容", 12.sp, Palette.T3, modifier = Modifier.padding(12.dp))
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    LazyColumn(state = state, contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         items(list.size) { i ->
                             val v = list[i]
-                            Row_(i == 0, anchor, onClick = {
+                            Row_(i == targetIdx, anchor, onClick = {
                                 val s = site ?: return@Row_
+                                showIdx = i; flagIdx = 0
                                 show = v; flags = null
                                 run("正在取集目录…") { flags = ConfigPreview.catalog(s, v) }
                             }) { foc ->
@@ -166,17 +177,20 @@ fun ConfigPreviewPane(entry: Sources.Entry, onExit: () -> Unit) {
                 else -> {
                     val usable = c.sites.count { it.kind.supported && it.searchable && it.notVideo == null }
                     val kinds = c.sites.groupingBy { it.kind }.eachCount().entries.joinToString(" · ") { "${it.key.label} ${it.value}" }
+                    val targetIdx = siteIdx.coerceIn(0, (c.sites.size - 1).coerceAtLeast(0))
+                    val state = rememberLazyListState(initialFirstVisibleItemIndex = (targetIdx - 2).coerceAtLeast(0))
                     T(
                         "${c.sites.size} 个站点（$kinds）· $usable 个影视站能搜 · ${c.lives.size} 个直播源 · ${c.parses.size} 个解析" +
                             if (c.spider != null) " · 带插件 jar（不会下载）" else "",
                         11.sp, Palette.T2, lines = 2, modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
                     )
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    LazyColumn(state = state, contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         items(c.sites.size) { i ->
                             val s = c.sites[i]
                             val ok = ConfigPreview.canBrowse(s)
-                            Row_(i == 0, anchor, onClick = {
+                            Row_(i == targetIdx, anchor, onClick = {
                                 if (!ok) { nav.toast("${s.kind.label} 站点要运行插件，预览里不执行"); return@Row_ }
+                                siteIdx = i; showIdx = 0; flagIdx = 0
                                 site = s; shows = null
                                 run("正在取「${s.name}」最近更新…") { shows = ConfigPreview.recent(s) }
                             }) { foc ->
@@ -203,16 +217,18 @@ fun ConfigPreviewPane(entry: Sources.Entry, onExit: () -> Unit) {
     }
 }
 
-/** 预览里的一行：第一行拿焦点锚点；onClick 为空就是纯展示（仍可聚焦，方便上下翻） */
+/** 预览里的一行：目标锚点行挂焦点；onClick 为空就是纯展示（仍可聚焦，方便上下翻） */
 @Composable
-private fun Row_(first: Boolean, anchor: FocusRequester, onClick: () -> Unit = {}, content: @Composable androidx.compose.foundation.layout.ColumnScope.(Boolean) -> Unit) {
+private fun Row_(isAnchor: Boolean, anchor: FocusRequester, onClick: () -> Unit = {}, content: @Composable androidx.compose.foundation.layout.ColumnScope.(Boolean) -> Unit) {
     Focusable(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().then(if (first) Modifier.focusRequester(anchor) else Modifier),
+        modifier = Modifier.fillMaxWidth().then(if (isAnchor) Modifier.focusRequester(anchor) else Modifier),
         corner = 9.dp, scale = 1.02f, ring = false,
     ) { f ->
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 46.dp).background(if (f) Color.White else Color.Transparent).padding(horizontal = 12.dp, vertical = 3.dp),
+            Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                .then(if (f) Modifier.focusBubbleSurface(9.dp) else Modifier)
+                .padding(horizontal = 12.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) { Column(Modifier.weight(1f)) { content(f) } }
     }

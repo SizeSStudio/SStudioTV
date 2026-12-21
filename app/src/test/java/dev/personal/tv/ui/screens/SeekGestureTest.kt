@@ -126,5 +126,50 @@ class SeekGestureTest {
         assertEquals(a + 5_000L, g.target())
     }
 
+    @Test fun rapidTapsAccumulateAndCommitOnceAfterDebounce() {
+        val g = SeekGesture()
+        assertTrue(g.accumulateTap(1, 0, 100_000, dur, true))
+        assertEquals(110_000L, g.shownTargetMs)
+        assertEquals(10_000L, g.shownDeltaMs)
+        assertFalse(g.tapDue(200))
+
+        assertTrue(g.accumulateTap(1, 150, 100_150, dur, true))
+        assertTrue(g.accumulateTap(1, 300, 100_300, dur, true))
+        assertEquals(130_000L, g.shownTargetMs)
+        assertEquals(30_000L, g.shownDeltaMs)
+        assertFalse(g.tapDue(600))
+        assertTrue(g.tapDue(300 + SeekGesture.TAP_DEBOUNCE_MS))
+
+        assertEquals(130_000L, g.commitTap())
+        assertFalse(g.tapActive)
+        assertNull(g.shownTargetMs)
+    }
+
+    @Test fun rapidTapReverseAndCancelWorkCleanly() {
+        val g = SeekGesture()
+        g.accumulateTap(1, 0, 100_000, dur, true)
+        g.accumulateTap(1, 100, 100_100, dur, true)
+        g.accumulateTap(-1, 200, 100_200, dur, true)
+        assertEquals(110_000L, g.shownTargetMs)
+        assertEquals(10_000L, g.shownDeltaMs)
+
+        g.cancel()
+        assertFalse(g.anyActive)
+        assertNull(g.commitTap())
+    }
+
+    @Test fun rapidTapFollowedByHoldContinuesFromAccumulatedTarget() {
+        val g = SeekGesture()
+        g.accumulateTap(1, 0, 100_000, dur, true) // -> 110_000
+        g.accumulateTap(1, 100, 100_100, dur, true) // -> 120_000
+        g.down(key, 1, 200, 100_200, dur, true)
+        g.down(key, 1, 600, 100_600, dur, true)
+        assertTrue(g.previewing)
+        assertEquals(130_000L, g.shownTargetMs)
+        assertEquals(30_000L, g.shownDeltaMs)
+        assertEquals(130_000L, g.commitNow())
+        assertFalse(g.anyActive)
+    }
+
     private fun SeekGesture.target() = targetMs
 }

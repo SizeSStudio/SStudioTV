@@ -5,6 +5,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -97,7 +98,7 @@ fun LineBrowser(
                     T("还没有线路", 11.sp, Palette.T3)
                 } else {
                     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (lines.indexOfFirst { it.key == initial } - 2).coerceAtLeast(0))
-                    LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         items(lines, key = { it.key }) { l ->
                             val idx = targetIndex(t, l, target)
                             val failed = set?.failed?.get(l.key)

@@ -273,8 +273,8 @@ private fun Dropdown(
     }
     Box {
         Chip(
-            options[value], value != 0, { open = true }, Modifier.focusRequester(anchor).remembered(mem, key),
-            size = 10.5.sp, height = 26.dp, corner = 8.dp, dropdown = true, emphasized = true,
+            options[value], value != 0 || open, { open = true }, Modifier.focusRequester(anchor).remembered(mem, key),
+            size = 10.5.sp, height = 26.dp, corner = 8.dp, dropdown = true, emphasized = true, mutedFocus = open,
         )
         if (open) {
             val dy = with(LocalDensity.current) { 28.dp.roundToPx() }

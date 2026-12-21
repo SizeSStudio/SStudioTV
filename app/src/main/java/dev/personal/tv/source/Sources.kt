@@ -84,6 +84,13 @@ object Sources {
         prefs.edit().putString("url", e.url).putString("name", e.name).apply()
     }
 
+    /** 清除当前片源的配置与搜索缓存，供加载失败时按 OK 重试 */
+    fun reload() {
+        cfg = null
+        Lines.clear()
+        Sites.clear()
+    }
+
     fun remove(e: Entry) {
         list.remove(e)
         save()

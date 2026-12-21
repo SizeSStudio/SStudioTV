@@ -392,6 +392,7 @@ private fun Buttons(
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val (label, small) = when {
             dev.personal.tv.source.Sources.empty -> "先添加片源" to null
+            n == 0 && searching && set?.crossSearching == true -> "正在跨源补搜" to set.let { if (it.total > 0) "${it.searched}/${it.total}" else null }
             n == 0 && searching -> "正在找播放源" to set?.let { if (it.total > 0) "${it.searched}/${it.total}" else null }
             n == 0 -> "暂未找到片源" to null
             p == null -> (if (t.isEpisodic) "播放 $epLabel" else "播放") to null
@@ -405,7 +406,7 @@ private fun Buttons(
                 when {
                     n > 0 -> nav.play(t.id, ep, epName)
                     dev.personal.tv.source.Sources.empty -> nav.openSources()
-                    searching -> nav.toast("还在各个站点里找，找到第一条就能播")
+                    searching -> nav.toast(if (set?.crossSearching == true) "正在跨片源补搜，也可以点旁边「换片源」切换" else "还在各个站点里找，找到第一条就能播")
                     else -> {
                         nav.toast(set?.error ?: "这个片源配置里没找到《${t.name}》，重新找一遍")
                         Lines.find(ctx, t, force = true)
@@ -419,7 +420,10 @@ private fun Buttons(
             T(label, 13.sp, fg, FontWeight.SemiBold, modifier = Modifier.widthIn(max = 170.dp))
             small?.let { T(it, 10.sp, fg.copy(alpha = 0.6f)) }
         }
-        if (n == 0 && !searching && !dev.personal.tv.source.Sources.empty) {
+        // 未搜完但已进入跨源补搜或已搜 8+ 站仍为 0 源时，提前露出「换片源」不再干等 45 秒
+        val allowSwitchSource = n == 0 && !dev.personal.tv.source.Sources.empty &&
+            (!searching || set?.crossSearching == true || (set?.searched ?: 0) >= 8)
+        if (allowSwitchSource) {
             PillButton({ nav.openSources() }, Modifier.remembered(mem, "sources")) { fg ->
                 T("换片源", 13.sp, fg, FontWeight.SemiBold)
                 T(dev.personal.tv.source.Sources.name, 10.sp, fg.copy(alpha = 0.6f))
@@ -827,14 +831,14 @@ private fun WorthIt(t: Title, @Suppress("UNUSED_PARAMETER") mem: FocusMemory) {
 
 @Composable
 private fun HeatTile(color: Color, src: String, num: Int, text: String?) {
-    Column(Modifier.width(150.dp).glassSurface(10.dp, GlassTone.SUBTLE).padding(horizontal = 12.dp, vertical = 9.dp)) {
+    Column(Modifier.widthIn(min = 138.dp, max = 210.dp).glassSurface(10.dp, GlassTone.SUBTLE).padding(horizontal = 12.dp, vertical = 9.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Box(Modifier.size(5.dp).background(color, RoundedCornerShape(1.5.dp)))
             T(src, 9.sp, Palette.T3)
         }
         Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.Bottom) {
             if (text != null) {
-                T(text, 15.sp, weight = FontWeight.Bold, lines = 1)
+                T(text, 14.sp, weight = FontWeight.Bold, lines = 1)
             } else {
                 val wan = num >= 10_000
                 T(if (wan) "%.1f".format(num / 10_000f) else "$num", 17.sp, weight = FontWeight.Bold)
@@ -883,7 +887,7 @@ private fun Similar(t: Title, mem: FocusMemory, focusFirst: Boolean, simReq: Foc
         ) {
             items(list, key = { "${src.name}:${it.id}" }) { o ->
                 val first = o == list.first()
-                Column(Modifier.width(70.dp)) {
+                Column(Modifier.width(82.dp)) {
                     var m: Modifier = Modifier.fillMaxWidth()
                     if (first) m = m.focusRequester(simReq)
                     m = m.remembered(mem, "sim:${o.id}", isDefault = focusFirst && first)
@@ -891,11 +895,11 @@ private fun Similar(t: Title, mem: FocusMemory, focusFirst: Boolean, simReq: Foc
                         o, if (o.name.length > 4) 8.sp else 9.sp, 6.dp, m,
                         onClick = { nav.openDetail(o.id) }, onMenu = { nav.posterMenu(o) },
                     )
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 10.dp).graphicsLayer { alpha = if (o.lines == 0) 0.45f else 1f },
-                        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom,
+                    Column(
+                        Modifier.fillMaxWidth().padding(top = 8.dp).graphicsLayer { alpha = if (o.lines == 0) 0.45f else 1f },
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        T(o.name, 9.5.sp, weight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
+                        T(o.name, 9.5.sp, weight = FontWeight.SemiBold, lines = 2, lineHeight = 13.sp)
                         Score(o, 8.5.sp)
                     }
                 }

@@ -420,9 +420,11 @@ fun Chip(
     emphasized: Boolean = false,
     underline: Boolean = false,
     selectedFg: Color = Palette.T1,
+    mutedFocus: Boolean = false,
 ) {
     val customSolid = selectedBg.alpha > 0.5f
-    Focusable(onClick, modifier, corner = corner, scale = 1.04f, ring = false, onFocus = onFocus) { f ->
+    Focusable(onClick, modifier, corner = corner, scale = if (mutedFocus) 1f else 1.04f, ring = false, onFocus = onFocus) { focused ->
+        val f = focused && !mutedFocus
         val fg = when {
             f -> Palette.Bg
             selected -> selectedFg

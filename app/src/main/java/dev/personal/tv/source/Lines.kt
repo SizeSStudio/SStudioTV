@@ -59,6 +59,7 @@ class LineSet(val titleId: String, val title: String = "") {
     val lines = mutableStateListOf<PlayLine>()
     var searched by mutableIntStateOf(0)
     var total by mutableIntStateOf(0)
+    var crossSearching by mutableStateOf(false)
     var done by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     val at = System.currentTimeMillis()
@@ -427,8 +428,13 @@ object Lines {
             if (own.isActive && baseLines(set).isNotEmpty()) own.join()
             val why = needMore(t, set) ?: return@coroutineScope
             Log.i(TAG, "${t.name} · 补搜其它片源 ${cross.size} 站：$why")
+            set.crossSearching = true
             set.total += cross.size
-            withTimeoutOrNull(30_000) { run(cross) { l, sure -> worth(t, set, l, sure) } }
+            try {
+                withTimeoutOrNull(30_000) { run(cross) { l, sure -> worth(t, set, l, sure) } }
+            } finally {
+                set.crossSearching = false
+            }
         }
         if (set.lines.isEmpty() && originErr != null) set.error = "「${SourceSearch.siteLabel(origin!!.first.name)}」打不开这部：$originErr"
         // 一条都没搜到、又是网络的问题：说网络不通，别说「站点里都没有」；有 error 下次进来马上重搜

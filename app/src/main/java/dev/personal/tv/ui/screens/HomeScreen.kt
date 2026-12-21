@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.layout.onSizeChanged
 import dev.personal.tv.ui.theme.EaseOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -59,8 +61,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.window.Dialog
@@ -111,6 +115,7 @@ private val Bg = Palette.Bg
 private data class HomeActionTrigger(val title: Title, val progress: Progress?, val anchorKey: String)
 
 /** 首页：大背景是焦点那部，只有两行——继续观看、最近热门 */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun HomeScreen(mem: FocusMemory) {
     val nav = LocalNav.current
@@ -201,6 +206,11 @@ fun HomeScreen(mem: FocusMemory) {
         restoreTick++
     }
 
+    // 热门行入口焦点：从继续观看或引导横幅按 ↓ 时始终精准落到首张或上次停过的热门卡
+    var lastHotId by rememberSaveable { mutableStateOf<String?>(null) }
+    val hotEntryId = hot.firstOrNull { it.id == lastHotId }?.id ?: hot.firstOrNull()?.id
+    var hotEntryAttached by remember(hotEntryId) { mutableStateOf(false) }
+
     // 焦点到「最近热门」时：大标题不动，继续观看这一行往上收起，热门顶到它的位置
     var hotFocused by remember { mutableStateOf(false) }
     var cwH by remember { mutableIntStateOf(0) }
@@ -246,14 +256,18 @@ fun HomeScreen(mem: FocusMemory) {
         }
 
         NoScroll {
-            Box(Modifier.fillMaxSize().padding(top = 296.dp).clipToBounds()) {
+            Box(Modifier.fillMaxSize().padding(top = if (Sources.empty && cw.isEmpty()) 276.dp else 296.dp).clipToBounds()) {
             Column(
                 Modifier.wrapContentHeight(Alignment.Top, unbounded = true)
                     .graphicsLayer { translationY = shift }.padding(top = 10.dp),
             ) {
                 if (Sources.empty) Focusable(
                     onClick = { nav.openSources() },
-                    modifier = Modifier.padding(start = Dimens.SafeH, bottom = 14.dp).remembered(mem, "onboard", isDefault = true),
+                    modifier = Modifier.padding(start = Dimens.SafeH, bottom = 12.dp)
+                        .focusProperties {
+                            down = if (cw.isEmpty() && hotEntryAttached && hotEntryId != null) reqFor("hot:$hotEntryId") else FocusRequester.Default
+                        }
+                        .remembered(mem, "onboard", isDefault = true),
                     corner = 10.dp, scale = 1.03f, ring = false,
                 ) { f ->
                     Row(
@@ -291,7 +305,7 @@ fun HomeScreen(mem: FocusMemory) {
                             }
                         }
                     }
-                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(12.dp))
                 }
 
                 Column(
@@ -303,18 +317,31 @@ fun HomeScreen(mem: FocusMemory) {
                     EdgeScroll {
                         LazyRow(
                             state = hotListState,
+                            modifier = Modifier
+                                .focusProperties {
+                                    enter = {
+                                        if (hotEntryAttached && hotEntryId != null) reqFor("hot:$hotEntryId") else FocusRequester.Default
+                                    }
+                                }
+                                .focusGroup(),
                             contentPadding = PaddingValues(horizontal = Dimens.SafeH, vertical = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(15.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             items(hot, key = { it.id }) { t ->
                                 val key = "hot:${t.id}"
+                                if (t.id == hotEntryId) {
+                                    DisposableEffect(hotEntryId) {
+                                        hotEntryAttached = true
+                                        onDispose { hotEntryAttached = false }
+                                    }
+                                }
                                 PosterCard(
                                     t, if (t.name.length > 4) 9.sp else 10.sp, 6.dp,
                                     Modifier.size(hotW, hotW * 1.5f).focusRequester(reqFor(key)).remembered(mem, key, isDefault = !Sources.empty && cw.isEmpty() && t == hot.first()),
                                     onClick = { nav.openDetail(t.id) },
                                     onMenu = { nav.posterMenu(t, onHidden = { afterHideHot(t) }) },
-                                    onFocus = { focusedId = t.id },
+                                    onFocus = { focusedId = t.id; lastHotId = t.id },
                                 )
                             }
                             if (hot.isNotEmpty()) {
