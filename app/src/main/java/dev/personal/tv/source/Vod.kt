@@ -62,9 +62,36 @@ data class VodPage(
     val filters: Map<String, List<VodFilter>> = emptyMap(),
 )
 
-/** 播放解析结果。parse = true 表示 url 还是网页，需要再嗅探/解析 */
-data class PlayInfo(val url: String, val headers: Map<String, String>, val parse: Boolean, val jx: Boolean,
+/** 外挂字幕条目：TVBox playerContent 返回的 subs 数组元素 */
+data class SubtitleTrack(
+    val url: String,
+    val name: String,
+    val lang: String = "",
+    val format: String = "",
+) {
+    /** 推断 Media3 所需 MIME 类型（优先显式 format，否则按扩展名推断） */
+    fun mimeType(): String {
+        val f = format.trim().lowercase()
+        if (f.contains('/')) return f
+        val u = url.substringBefore('?').substringBefore('#').lowercase()
+        return when {
+            f in setOf("srt", "subrip") || u.endsWith(".srt") -> "application/x-subrip"
+            f in setOf("ass", "ssa") || u.endsWith(".ass") || u.endsWith(".ssa") -> "text/x-ssa"
+            f in setOf("vtt", "webvtt") || u.endsWith(".vtt") -> "text/vtt"
+            f in setOf("ttml", "xml", "dfxp") || u.endsWith(".ttml") || u.endsWith(".xml") -> "application/ttml+xml"
+            else -> "application/x-subrip"
+        }
+    }
+}
+
+/** 播放解析结果。parse = true 表示 url 还是网页，需要再嗅探/解析；subs 为片源附带的外挂字幕列表 */
+data class PlayInfo(
+    val url: String,
+    val headers: Map<String, String>,
+    val parse: Boolean,
+    val jx: Boolean,
     val alternatives: List<String> = emptyList(),
+    val subs: List<SubtitleTrack> = emptyList(),
 ) {
     /** 探测出来的格式（hls / dash / mp4 / html…），地址没有扩展名时播放器靠它选解码方式 */
     var format: String? = null
@@ -261,7 +288,61 @@ object VodJson {
             parse = parse,
             jx = o.int("jx", 0) == 1,
             alternatives = variants.drop(1),
+            subs = parseSubs(o),
         )
+    }
+
+    /**
+     * 解析 TVBox playerContent 返回的外挂字幕数组 subs / subtitles / sub。
+     * 兼容字段变体：url/src、name/label/title、lang/language、format/mime/type；按 URL 去重保序。
+     */
+    internal fun parseSubs(o: JsonObject): List<SubtitleTrack> {
+        val raw = o.get("subs") ?: o.get("subtitles") ?: o.get("sub") ?: return emptyList()
+        val elems: List<JsonElement> = when {
+            raw.isJsonArray -> raw.asJsonArray.toList()
+            raw.isJsonObject -> listOf(raw)
+            else -> emptyList()
+        }
+        val seen = HashSet<String>()
+        val out = ArrayList<SubtitleTrack>()
+        for ((i, el) in elems.withIndex()) {
+            val so = el.obj() ?: continue
+            val rawUrl = (so.str("url") ?: so.str("src")).orEmpty().trim()
+            if (rawUrl.isEmpty()) continue
+            val normUrl = normalizeUrl(rawUrl)
+            if (!normUrl.startsWith("http://") && !normUrl.startsWith("https://")) continue
+            if (!seen.add(normUrl)) continue
+            val name = (so.str("name") ?: so.str("label") ?: so.str("title"))?.trim().orEmpty()
+                .ifEmpty { "外挂字幕 ${i + 1}" }
+            val lang = (so.str("lang") ?: so.str("language"))?.trim().orEmpty()
+            val fmt = (so.str("format") ?: so.str("mime") ?: so.str("type"))?.trim().orEmpty()
+            out += SubtitleTrack(url = normUrl, name = name, lang = lang, format = fmt)
+        }
+        return out
+    }
+
+    /** 构造 TVBox type=4 远程 HTTP Spider 分类请求的 query 参数（含 Base64 JSON 筛选 ext） */
+    internal fun t4CategoryParams(
+        tid: String,
+        page: Int,
+        extend: Map<String, String>,
+        siteExt: String = "",
+    ): List<Pair<String, String>> {
+        val params = LinkedHashMap<String, String>()
+        params["ac"] = "detail"
+        params["t"] = tid
+        params["pg"] = "$page"
+        params["filter"] = "true"
+        val clean = extend.entries
+            .filter { (k, v) -> k.isNotBlank() && v.isNotEmpty() }
+            .sortedBy { it.key }
+            .associate { it.key to it.value }
+        if (clean.isNotEmpty()) {
+            params["ext"] = encodeExtend(clean).encodeUtf8().base64()
+        } else if (siteExt.isNotBlank()) {
+            params["extend"] = siteExt
+        }
+        return params.entries.map { it.key to it.value }
     }
 
     private fun root(text: String): JsonObject? = runCatching {

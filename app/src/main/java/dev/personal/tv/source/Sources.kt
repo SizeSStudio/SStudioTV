@@ -110,9 +110,12 @@ object Sources {
         val u = rawUrl.trim().let { if (it.startsWith("http://") || it.startsWith("https://")) it else "http://$it" }
         val added = withContext(Dispatchers.IO) {
             val text = ConfigLoader.decode(Net.get(u, timeoutSec = 30))
-            val depots = ConfigLoader.depots(text)
-            if (depots.isNotEmpty()) depots.map { (n, d) -> Entry(n, ConfigLoader.resolve(u, d)) }
+            val depots = ConfigLoader.expandDepots(u, text)
+            if (depots.isNotEmpty()) depots.map { (n, d) -> Entry(n, d) }
             else {
+                if (ConfigLoader.storeHouse(text).isNotEmpty()) {
+                    throw IllegalArgumentException("多仓里的子仓地址都打不开或为空")
+                }
                 val c = try { ConfigLoader.parse(u, text) } catch (e: Exception) {
                     Log.w(TAG, "parse $u", e)
                     throw IllegalArgumentException(

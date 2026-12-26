@@ -185,6 +185,60 @@ class JarSite(private val jar: String, private val md5: String?, private val cfg
         if (!manual) null else { url -> runCatching { call("isVideo", url) == "true" }.getOrDefault(false) }
 }
 
+/**
+ * TVBox type=4 远程 HTTP Spider 接口：
+ * - home: ?filter=true（若站点带 ext 附带 extend）
+ * - category: ?ac=detail&t=<tid>&pg=<page>&filter=true&ext=<base64(extend)>
+ * - search: ?wd=<wd>&quick=false
+ * - detail: ?ac=detail&ids=<id>
+ * - play: ?play=<id>&flag=<flag>
+ */
+class RemoteSite(private val cfg: SiteCfg) : SiteApi {
+    private fun call(vararg q: Pair<String, String>): String {
+        val b = cfg.api.toHttpUrl().newBuilder()
+        q.forEach { (k, v) -> b.setQueryParameter(k, v) }
+        return Net.getSource(b.build().toString(), cfg.header, cfg.timeout.toLong().coerceIn(5, 25))
+    }
+
+    override fun home(): VodPage {
+        val params = buildList {
+            add("filter" to "true")
+            if (cfg.ext.isNotBlank()) add("extend" to cfg.ext)
+        }
+        return VodJson.page(call(*params.toTypedArray()))
+    }
+
+    override fun category(tid: String, page: Int, extend: Map<String, String>): VodPage =
+        VodJson.page(call(*VodJson.t4CategoryParams(tid, page, extend, cfg.ext).toTypedArray()))
+
+    override fun search(wd: String): List<Vod> {
+        val params = buildList {
+            add("wd" to wd)
+            add("quick" to "false")
+            if (cfg.ext.isNotBlank()) add("extend" to cfg.ext)
+        }
+        return VodJson.page(call(*params.toTypedArray())).list
+    }
+
+    override fun detail(id: String): Vod? {
+        val params = buildList {
+            add("ac" to "detail")
+            add("ids" to id)
+            if (cfg.ext.isNotBlank()) add("extend" to cfg.ext)
+        }
+        return VodJson.page(call(*params.toTypedArray())).list.firstOrNull()
+    }
+
+    override fun play(flag: String, id: String): PlayInfo {
+        val params = buildList {
+            add("play" to id)
+            add("flag" to flag)
+            if (cfg.ext.isNotBlank()) add("extend" to cfg.ext)
+        }
+        return VodJson.play(call(*params.toTypedArray()), id)
+    }
+}
+
 object Sites {
     private val cache = java.util.concurrent.ConcurrentHashMap<String, SiteApi>()
     private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
@@ -201,6 +255,7 @@ object Sites {
                 when (cfg.kind) {
                     SiteKind.CMS -> CmsSite(cfg)
                     SiteKind.CMS_XML -> CmsXmlSite(cfg)
+                    SiteKind.REMOTE -> RemoteSite(cfg)
                     SiteKind.JAR -> {
                         val jarUrl = cfg.jar ?: config.spider ?: error("配置里没有 spider jar")
                         val md5 = if (cfg.jar == null) config.spiderMd5 else null

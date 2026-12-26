@@ -11,11 +11,12 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/** 站点类型。type 3 再按 api 细分：csp_ 开头走 jar，.js 结尾走 drpy（还没接） */
+/** 站点类型。type 3 再按 api 细分：csp_ 开头走 jar，.js 结尾走 drpy（还没接）；type 4 走标准远程 HTTP Spider */
 enum class SiteKind(val label: String, val supported: Boolean) {
     CMS_XML("CMS·XML", true),
     CMS("CMS", true),
     JAR("JAR", true),
+    REMOTE("T4远程", true),
     JS("JS", false),
     OTHER("?", false),
 }
@@ -37,6 +38,7 @@ data class SiteCfg(
     val kind: SiteKind = when {
         type == 0 -> SiteKind.CMS_XML
         type == 1 -> SiteKind.CMS
+        type == 4 && (api.startsWith("http://") || api.startsWith("https://")) -> SiteKind.REMOTE
         type == 3 && api.startsWith("csp_") -> SiteKind.JAR
         type == 3 && api.endsWith(".js") -> SiteKind.JS
         else -> SiteKind.OTHER
@@ -227,11 +229,62 @@ object ConfigLoader {
         }
     }.filter { it.url.startsWith("http") }
 
-    /** 多仓配置 {"urls": [{name, url}]}：一个地址里列了好几个配置 */
+    /** 单层多线路 {"urls": [{name, url}]}：一个地址里列了好几个配置 */
     fun depots(text: String): List<Pair<String, String>> = runCatching {
         val o = JsonParser.parseReader(JsonReader(StringReader(text)).apply { isLenient = true }).asJsonObject
-        o.arr("urls").mapNotNull { it.obj() }.mapNotNull { u -> u.str("url")?.let { (u.str("name") ?: it) to it } }
+        o.arr("urls").mapNotNull { it.obj() }.mapNotNull { u -> u.str("url")?.trim()?.takeIf { it.isNotEmpty() }?.let { (u.str("name")?.trim()?.ifEmpty { null } ?: it) to it } }
     }.getOrDefault(emptyList())
+
+    /** 两级多仓 {"storeHouse": [{sourceName, sourceUrl}]}：每个子仓指向一个多线路或单配置地址 */
+    fun storeHouse(text: String): List<Pair<String, String>> = runCatching {
+        val o = JsonParser.parseReader(JsonReader(StringReader(text)).apply { isLenient = true }).asJsonObject
+        o.arr("storeHouse").mapNotNull { it.obj() }.mapNotNull { s ->
+            val u = (s.str("sourceUrl") ?: s.str("url"))?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val n = (s.str("sourceName") ?: s.str("name"))?.trim()?.ifEmpty { null } ?: u
+            n to u
+        }
+    }.getOrDefault(emptyList())
+
+    /**
+     * 展开单层多线路（urls）或两级多仓（storeHouse → urls / 单配置）：
+     * - 用 [visited] 防止多仓循环引用；
+     * - 单个子仓拉取失败或为空时跳过，不拖垮其余有效子仓；
+     * - 返回 (显示名, 已解析绝对地址) 列表；若非多仓/多线路返回空列表。
+     */
+    fun expandDepots(
+        rootUrl: String,
+        text: String,
+        fetch: (String) -> String = { Net.get(it, timeoutSec = 25) },
+    ): List<Pair<String, String>> {
+        val direct = depots(text)
+        if (direct.isNotEmpty()) {
+            return direct.map { (n, u) -> n to resolve(rootUrl, u) }.distinctBy { it.second }
+        }
+        val houses = storeHouse(text)
+        if (houses.isEmpty()) return emptyList()
+        val visited = HashSet<String>().apply { add(rootUrl) }
+        val seenUrls = HashSet<String>()
+        val out = ArrayList<Pair<String, String>>()
+        for ((houseName, rawSubUrl) in houses) {
+            val subUrl = resolve(rootUrl, rawSubUrl)
+            if (!subUrl.startsWith("http://") && !subUrl.startsWith("https://")) continue
+            if (!visited.add(subUrl)) continue
+            val subText = runCatching { decode(fetch(subUrl)) }.getOrNull() ?: continue
+            val subDepots = depots(subText)
+            if (subDepots.isNotEmpty()) {
+                for ((n, rawLineUrl) in subDepots) {
+                    val lineUrl = resolve(subUrl, rawLineUrl)
+                    if (seenUrls.add(lineUrl)) out += "$houseName · $n" to lineUrl
+                }
+            } else {
+                // 子仓本身可能直接是一份单仓 TvConfig（含 sites / lives）
+                val validSingle = runCatching { parse(subUrl, subText) }.getOrNull()
+                    ?.let { it.sites.isNotEmpty() || it.lives.isNotEmpty() } == true
+                if (validSingle && seenUrls.add(subUrl)) out += houseName to subUrl
+            }
+        }
+        return out
+    }
 
     /** "./jar/spider.jar;md5;abc" → ("./jar/spider.jar", "abc") */
     private fun splitMd5(s: String?): Pair<String?, String?> {
