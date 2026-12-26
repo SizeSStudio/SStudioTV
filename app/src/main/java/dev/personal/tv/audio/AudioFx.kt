@@ -2,6 +2,7 @@ package dev.personal.tv.audio
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.compose.runtime.mutableStateOf
 import androidx.media3.common.C
@@ -9,10 +10,14 @@ import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.AudioProcessor.UnhandledAudioFormatException
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.text.TextRenderer
+import dev.personal.tv.media.OffsetTextRenderer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.roundToInt
@@ -55,16 +60,39 @@ object AudioFx {
         listOf(nightPref, levelPref, dialogPref).forEach { it.load(p) }
     }
 
-    /** ExoPlayer 用这个 RenderersFactory，声音就会经过 [Processor] */
+    /**
+     * ExoPlayer 用这个 RenderersFactory：
+     * - 音频经过 [Processor]（夜间压缩/拉平/对白增强）；
+     * - 启用 EXTENSION_RENDERER_MODE_ON（硬解优先，设备不支持 AC3/EAC3/DTS/TrueHD/MLP 等编码时自动无感回落 FFmpeg 软解）；
+     * - 可选注入 [subtitleOffsetMs] 时间轴偏移渲染器，用于外挂/内嵌字幕提前或延迟微调。
+     */
     @OptIn(UnstableApi::class)
-    fun renderers(ctx: Context, selector: MediaCodecSelector = MediaCodecSelector.DEFAULT) = object : DefaultRenderersFactory(ctx) {
+    fun renderers(
+        ctx: Context,
+        selector: MediaCodecSelector = MediaCodecSelector.DEFAULT,
+        subtitleOffsetMs: (() -> Long)? = null,
+    ) = object : DefaultRenderersFactory(ctx) {
         override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
             DefaultAudioSink.Builder(context)
                 .setAudioProcessors(arrayOf(Processor()))
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                 .build()
-    }.setMediaCodecSelector(selector).setEnableDecoderFallback(true)
+
+        override fun buildTextRenderers(
+            context: Context,
+            output: TextOutput,
+            outputLooper: Looper,
+            extensionRendererMode: Int,
+            out: ArrayList<Renderer>,
+        ) {
+            val base = TextRenderer(output, outputLooper)
+            out.add(if (subtitleOffsetMs != null) OffsetTextRenderer(base, subtitleOffsetMs) else base)
+        }
+    }
+        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        .setMediaCodecSelector(selector)
+        .setEnableDecoderFallback(true)
 
     /**
      * Media3 音频处理器：PCM 16 位 / float 进来，过 [LoudnessDsp] 再出去。

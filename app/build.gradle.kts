@@ -89,6 +89,8 @@ dependencies {
     implementation(libs.media3.dash)
     implementation(libs.media3.ui)
     implementation(libs.media3.okhttp)
+    // FFmpeg 音频软解扩展（AC3 / EAC3 / DTS / TrueHD / MLP / FLAC 等），硬解不支持时自动回落，解决 4K 原盘有画无声
+    implementation(libs.media3.ffmpeg)
     implementation(libs.coil.compose)
     testImplementation("junit:junit:4.13.2")
 }

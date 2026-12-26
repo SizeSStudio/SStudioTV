@@ -13,7 +13,14 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import dev.personal.tv.media.ExternalPlayer
+import dev.personal.tv.media.SkipLogic
+import dev.personal.tv.media.SubtitleOffset
+import dev.personal.tv.media.TrackChoice
+import dev.personal.tv.media.TrackHelper
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
@@ -89,12 +96,39 @@ class PlaySession(
         val skip = failedDecoder
         if (skip == null) all else all.filterNot { it.name == skip }.ifEmpty { all }
     }
-    val player: ExoPlayer = ExoPlayer.Builder(ctx, AudioFx.renderers(ctx, selector))
+    /** 字幕时间轴偏移（毫秒，正=延迟，负=提前），切集自动归零 */
+    @Volatile private var subOffsetRawMs: Long = 0L
+    var subtitleOffsetMs by mutableLongStateOf(0L)
+        private set
+
+    val player: ExoPlayer = ExoPlayer.Builder(ctx, AudioFx.renderers(ctx, selector) { subOffsetRawMs })
         .setLoadControl(MediaCache.loadControl())
         .setSeekParameters(MediaCache.seekParameters)
         .setAudioAttributes(MediaCache.audioAttributes, true)
         .setHandleAudioBecomingNoisy(true)
-        .build()
+        .build().apply {
+            trackSelectionParameters = trackSelectionParameters.buildUpon()
+                .setPreferredTextLanguages(*TrackHelper.PREFERRED_TEXT_LANGS)
+                .build()
+        }
+
+    /** 当前媒体检测到的字幕轨与音轨列表（由 onTracksChanged 实时刷新） */
+    var subtitleTracks by mutableStateOf<List<TrackChoice>>(emptyList())
+        private set
+    var subtitleDisabled by mutableStateOf(false)
+        private set
+    var audioTracks by mutableStateOf<List<TrackChoice>>(emptyList())
+        private set
+    private var currentExternalSubLabels: Set<String> = emptySet()
+
+    /** 最近一次解析出的播放地址与请求头（供外部播放器逃生舱使用） */
+    var currentPlayUrl by mutableStateOf<String?>(null)
+        private set
+    private var currentPlayHeaders: Map<String, String> = emptyMap()
+
+    /** 片头/片尾防循环保护：本集已触发或用户手动拖回片头/片尾区后，本集不再反复强跳 */
+    private var introHandled = false
+    private var outroHandled = false
     /**
      * 这部片的线路。线路搜索是懒的：冷启动续播命中、或者界面指定了线路能播的时候不搜（见 [discover]）；
      * 沿用详情页已经搜过的（有就拿来用，不新开搜索）。没发现之前是个只放已知线路的空集。
@@ -233,6 +267,9 @@ class PlaySession(
     init {
         player.addListener(object : Player.Listener {
             override fun onRenderedFirstFrame() { rendered = true }
+            override fun onTracksChanged(tracks: Tracks) {
+                refreshTracks(tracks)
+            }
             override fun onPlaybackStateChanged(s: Int) {
                 state = s
                 when (s) {
@@ -338,7 +375,10 @@ class PlaySession(
                 if (player.playbackState != Player.STATE_IDLE) {
                     posMs = player.currentPosition
                     durMs = player.duration.coerceAtLeast(0)
-                    if (phase == Phase.PLAY) wantMs = posMs
+                    if (phase == Phase.PLAY) {
+                        wantMs = posMs
+                        checkAutoSkip()
+                    }
                 }
                 // 播放中途卡住太久也算这条线路不行
                 if (status == null && !hidden && player.playWhenReady && bufferingSince > 0 && player.playbackState == Player.STATE_BUFFERING &&
@@ -388,6 +428,12 @@ class PlaySession(
         endedFinal = false
         skipSaveOnRelease = false
         resumeMs = -1
+        introHandled = startMs > 10_000L // 续播进来的不强跳片头
+        outroHandled = false
+        subtitleTracks = emptyList()
+        audioTracks = emptyList()
+        currentExternalSubLabels = emptySet()
+        setSubtitleOffset(0L)
         job = scope.launch { run(startMs, prefer, only, first) }
     }
 
@@ -598,9 +644,101 @@ class PlaySession(
     fun seekTo(ms: Long) {
         endedFinal = false
         val clamped = ms.coerceIn(0L, durMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
+        val sk = Store.skipOf(t.id)
+        if (SkipLogic.inIntroZone(clamped, sk.introSec)) introHandled = true
+        if (SkipLogic.inOutroZone(clamped, durMs, sk.outroSec)) outroHandled = true
         player.seekTo(clamped)
         posMs = player.currentPosition
         if (phase == Phase.PLAY) wantMs = posMs
+    }
+
+    // ---------------- 字幕 / 音轨 / 片头片尾 / 外部播放器 ----------------
+
+    private fun refreshTracks(tracks: Tracks) {
+        subtitleTracks = TrackHelper.extractSubtitleTracks(tracks, currentExternalSubLabels)
+        subtitleDisabled = player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+        audioTracks = TrackHelper.extractAudioTracks(tracks)
+    }
+
+    fun selectSubtitle(choice: TrackChoice?) {
+        val builder = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+        if (choice == null) {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            subtitleDisabled = true
+        } else {
+            val group = player.currentTracks.groups.getOrNull(choice.groupIndex)?.mediaTrackGroup
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            if (group != null) builder.addOverride(TrackSelectionOverride(group, listOf(choice.trackIndex)))
+            subtitleDisabled = false
+        }
+        player.trackSelectionParameters = builder.build()
+        refreshTracks(player.currentTracks)
+    }
+
+    fun selectAudio(choice: TrackChoice) {
+        val group = player.currentTracks.groups.getOrNull(choice.groupIndex)?.mediaTrackGroup ?: return
+        val params = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .addOverride(TrackSelectionOverride(group, listOf(choice.trackIndex)))
+            .build()
+        player.trackSelectionParameters = params
+        refreshTracks(player.currentTracks)
+    }
+
+    fun shiftSubtitleOffset(deltaMs: Long) {
+        setSubtitleOffset(SubtitleOffset.clamp(subtitleOffsetMs + deltaMs))
+    }
+
+    fun setSubtitleOffset(ms: Long) {
+        val clamped = SubtitleOffset.clamp(ms)
+        if (clamped == subtitleOffsetMs && clamped == subOffsetRawMs) return
+        val movedBackward = clamped > subtitleOffsetMs // 延迟增大需要 TextRenderer 刷新已消费队列
+        subOffsetRawMs = clamped
+        subtitleOffsetMs = clamped
+        if (movedBackward && phase == Phase.PLAY && player.playbackState == Player.STATE_READY && durMs > 0) {
+            player.seekTo(player.currentPosition)
+        }
+    }
+
+    private fun checkAutoSkip() {
+        if (!t.isEpisodic || !player.isPlaying || askContinue || endedFinal || fail != null) return
+        val sk = Store.skipOf(t.id)
+        if (SkipLogic.shouldSkipIntro(posMs, durMs, sk.introSec, introHandled)) {
+            introHandled = true
+            val target = sk.introSec * 1000L
+            player.seekTo(target)
+            posMs = target
+            wantMs = target
+            notice = "已跳过片头（${SkipLogic.formatSec(sk.introSec)}）"
+            return
+        }
+        val next = nextName
+        if (SkipLogic.shouldSkipOutro(posMs, durMs, sk.outroSec, next != null, outroHandled)) {
+            outroHandled = true
+            notice = "已跳过片尾，自动播放${nextText(next!!)}"
+            playNext()
+        }
+    }
+
+    fun setSkipIntro(sec: Int) {
+        val clamped = sec.coerceIn(0, 600)
+        Store.setSkip(t.id, introSec = clamped)
+        // 用户刚手动设置当前位置为片头时，本集已经播到这里，不再立刻回跳
+        if (clamped > 0 && posMs >= clamped * 1000L - 2_000L) introHandled = true
+    }
+
+    fun setSkipOutro(sec: Int) {
+        val clamped = sec.coerceIn(0, 600)
+        Store.setSkip(t.id, outroSec = clamped)
+        if (clamped > 0 && durMs > 0 && posMs >= durMs - clamped * 1000L) outroHandled = true
+    }
+
+    fun openExternal(context: Context): Boolean {
+        val u = currentPlayUrl ?: return false
+        player.pause()
+        val label = if (t.isEpisodic) "${t.name} ${epText()}" else t.name
+        return ExternalPlayer.open(context, label, u, currentPlayHeaders)
     }
 
     /** 结束态选择重播本集/本片：仍在当前媒体时直接归零秒重播，否则重新起播当前集 */
@@ -985,17 +1123,31 @@ class PlaySession(
         val fmt = info.format ?: withContext(Dispatchers.IO) { formatOf(info) }
         info.format = fmt
         curHeaders = info.headers
+        currentPlayUrl = info.url
+        currentPlayHeaders = info.headers
         // 127.0.0.1 本地代理流（玩偶夸克原画 4K 多线程代理等）直接走内存缓冲直连，不落 SimpleCache 避免闪存写满/拖动异常
         val ds = if (isLocalProxy(info.url)) {
             MediaCache.upstream(info.headers, meter)
         } else {
             MediaCache.factory(info.headers, MediaCache.play, meter)
         }
+        val subConfigs = info.subs.mapIndexed { idx, sub ->
+            MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(sub.url))
+                .setId("ext-sub:$idx")
+                .setMimeType(sub.mimeType())
+                .setLabel(sub.name)
+                .apply {
+                    if (sub.lang.isNotBlank()) setLanguage(sub.lang)
+                }
+                .build()
+        }
+        currentExternalSubLabels = info.subs.map { it.name }.toSet()
         val item = MediaItem.Builder().setUri(info.url).apply {
             when (fmt) {
                 "dash" -> setMimeType(MimeTypes.APPLICATION_MPD)
                 "hls" -> setMimeType(MimeTypes.APPLICATION_M3U8)
             }
+            if (subConfigs.isNotEmpty()) setSubtitleConfigurations(subConfigs)
         }.build()
         val r = CompletableDeferred<Boolean>()
         startupVideoError = false

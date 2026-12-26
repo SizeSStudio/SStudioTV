@@ -169,6 +169,12 @@ data class ResumeRef(
     val epIdx: Int,
 )
 
+/** 单剧记忆的片头 / 片尾跳过秒数（0 = 关闭） */
+data class SkipSpec(
+    val introSec: Int = 0,
+    val outroSec: Int = 0,
+)
+
 data class Glow(val x: Float, val y: Float, val r: Float, val color: Color)
 
 enum class ArtStyle(val top: Color, val mid: Color, val bottom: Color, val sil: Color, val glows: List<Glow>) {

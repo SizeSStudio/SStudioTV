@@ -69,9 +69,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Icon
 import dev.personal.tv.data.Catalog
+import dev.personal.tv.data.Prefs
 import dev.personal.tv.data.Progress
 import dev.personal.tv.data.Store
 import dev.personal.tv.data.Title
+import dev.personal.tv.media.AspectMode
+import dev.personal.tv.media.SkipLogic
+import dev.personal.tv.media.SubtitleOffset
+import dev.personal.tv.media.SubtitleStyle
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import dev.personal.tv.ui.LocalNav
 import dev.personal.tv.ui.Route
 import dev.personal.tv.ui.components.BadgeTone
@@ -360,22 +367,33 @@ fun PlayerScreen(r: Route.Player) {
             }
         },
     ) {
-        AndroidView(
-            factory = {
-                PlayerView(it).apply {
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    layoutParams = ViewGroup.LayoutParams(-1, -1)
-                    player = ps.player
-                    isFocusable = false
-                    setKeepContentOnPlayerReset(false)
-                }
-            },
-            // 真在播（含缓冲）时不让电视进屏保；暂停、播完、出错、问「还在看吗」时随它
-            update = { it.keepScreenOn = ps.awake },
-            onRelease = { it.player = null },
-            modifier = Modifier.fillMaxSize(),
-        )
+        val aspect = AspectMode.of(Prefs.aspectMode)
+        val subSize = Prefs.subSize
+        val subStyle = Prefs.subStyle
+        val subBottom = Prefs.subBottom
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            AndroidView(
+                factory = {
+                    PlayerView(it).apply {
+                        useController = false
+                        resizeMode = aspect.resizeMode()
+                        layoutParams = ViewGroup.LayoutParams(-1, -1)
+                        player = ps.player
+                        isFocusable = false
+                        setKeepContentOnPlayerReset(false)
+                        SubtitleStyle.applyTo(this, subSize, subStyle, subBottom)
+                    }
+                },
+                // 真在播（含缓冲）时不让电视进屏保；暂停、播完、出错、问「还在看吗」时随它
+                update = {
+                    it.keepScreenOn = ps.awake
+                    if (it.resizeMode != aspect.resizeMode()) it.resizeMode = aspect.resizeMode()
+                    SubtitleStyle.applyTo(it, subSize, subStyle, subBottom)
+                },
+                onRelease = { it.player = null },
+                modifier = aspect.containerModifier(),
+            )
+        }
         // 还没出画面时（含续播缓冲）显示柔焦海报背景，避免死黑屏让人以为卡死了
         if (!hasPicture || ps.fail != null) {
             Backdrop(t, Modifier.fillMaxSize().graphicsLayer { alpha = 0.35f }, silhouette = false, alignment = Alignment.Center, soft = true)
@@ -431,6 +449,13 @@ fun PlayerScreen(r: Route.Player) {
                     if (ps.loginRequired) {
                         PillButton({ nav.openPansFromPlayer(ps.ep, ps.epName, ps.loginTarget(), ps.here()) }, height = 34.dp) { fg ->
                             T("去登录网盘", 12.sp, fg, FontWeight.SemiBold)
+                        }
+                    }
+                    if (ps.currentPlayUrl != null) {
+                        PillButton({
+                            if (!ps.openExternal(ctx)) nav.toast("未检测到可用的外部播放器（如 MX / VLC / Kodi / Nova）")
+                        }, height = 34.dp) { fg ->
+                            T("外部播放器", 12.sp, fg, FontWeight.SemiBold)
                         }
                     }
                     PillButton({ nav.back() }, height = 34.dp) { fg ->
@@ -616,7 +641,7 @@ fun PlayerScreen(r: Route.Player) {
                     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         Hint("OK", if (ps.playing) "暂停" else "继续", 9.5.sp)
                         Hint("← →", "快退 / 快进", 9.5.sp)
-                        Hint("菜单", "换播放源", 9.5.sp)
+                        Hint("菜单", "线路 · 字幕 · 声音 · 画面", 9.5.sp)
                         Hint("返回", "收起", 9.5.sp)
                     }
                 }
@@ -737,14 +762,16 @@ private fun CtlChip(text: String, modifier: Modifier = Modifier, lit: Boolean = 
 }
 
 // ---------------------------------------------------------------------------
-// 线路面板：线路 / 声音，视频不暂停
+// 播放设置抽屉：线路 / 字幕 / 声音 / 画面，视频不暂停
 // ---------------------------------------------------------------------------
 
-private val SHEET_TABS = listOf("线路", "声音")
+private val SHEET_TABS = listOf("线路", "字幕", "声音", "画面")
 private val LINE_FILTERS = listOf("全部", "网盘", "直链")
 
 @Composable
 private fun LineSheet(ps: PlaySession, pos: Int, prior: String?, onFocusRow: (String) -> Unit, onClose: () -> Unit, onPick: (PlayLine) -> Unit) {
+    val nav = LocalNav.current
+    val ctx = LocalContext.current
     val focus = LocalFocusManager.current
     var tab by remember { mutableIntStateOf(0) }
     var lineFilter by remember { mutableIntStateOf(0) }
@@ -776,25 +803,25 @@ private fun LineSheet(ps: PlaySession, pos: Int, prior: String?, onFocusRow: (St
         withFrameNanos { }; runCatching { first.requestFocus() }
     }
     Column(
-        Modifier.width(340.dp).fillMaxHeight()
+        Modifier.width(372.dp).fillMaxHeight()
             .glassDrawer()
             .onKeyEvent { e ->
-                // 仅在「线路」Tab 且左键无法继续移焦点时收起面板；在「声音」Tab 按左避免误关抽屉
+                // 仅在「线路」Tab 且左键无法继续移焦点时收起面板；其余 Tab 保留 ← 用于切 Tab 或步进调节
                 if (e.key == Key.DirectionLeft && e.type == KeyEventType.KeyDown) {
                     if (!focus.moveFocus(FocusDirection.Left) && tab == 0) onClose()
                     true
                 } else false
             }
-            .padding(start = 28.dp, end = 28.dp, top = 32.dp, bottom = 27.dp),
+            .padding(start = 26.dp, end = 26.dp, top = 30.dp, bottom = 24.dp),
     ) {
         T("播放设置", 19.sp, weight = FontWeight.Bold)
         T(
             cur?.let { "当前：${dev.personal.tv.source.SourceSearch.siteLabel(it.siteName)} · ${it.flag} · 片源「${Sources.name}」" } ?: "片源「${Sources.name}」",
-            10.5.sp, Palette.T3, modifier = Modifier.padding(top = 3.dp),
+            10.sp, Palette.T3, modifier = Modifier.padding(top = 3.dp),
         )
-        Row(Modifier.padding(top = 13.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.padding(top = 12.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             SHEET_TABS.forEachIndexed { i, s ->
-                Chip(s, tab == i, { tab = i }, if (i == 0 && lines.isEmpty()) Modifier.focusRequester(first) else Modifier, size = 10.5.sp, height = 24.dp, onFocus = { tab = i })
+                Chip(s, tab == i, { tab = i }, if (i == 0 && lines.isEmpty()) Modifier.focusRequester(first) else Modifier, size = 10.5.sp, height = 26.dp, onFocus = { tab = i })
             }
         }
         when (tab) {
@@ -835,7 +862,7 @@ private fun LineSheet(ps: PlaySession, pos: Int, prior: String?, onFocusRow: (St
                         SheetRow(
                             "${dev.personal.tv.source.SourceSearch.siteLabel(l.siteName)} · ${l.flag}", bad ?: "${l.episodes.size} ${if (Eps.numeric(l.episodes, ps.t.name, ps.t.isVariety)) "集" else "个"} · $kind" + if (l.remarks.isNotBlank()) " · ${l.remarks.take(14)}" else "",
                             m, dim = bad != null && !isCur,
-                            tag = when { isCur -> "当前"; dev.personal.tv.data.Prefs.rank(l.siteKey) != null -> "优先"; else -> null },
+                            tag = when { isCur -> "当前"; Prefs.rank(l.siteKey) != null -> "优先"; else -> null },
                             onClick = { onPick(l) },
                         ) { fg ->
                             Box(Modifier.size(6.dp).background(when { bad != null -> Palette.Bad; l.direct -> Palette.Douban; else -> Palette.Star }, CircleShape))
@@ -843,17 +870,211 @@ private fun LineSheet(ps: PlaySession, pos: Int, prior: String?, onFocusRow: (St
                     }
                 }
             }
+            1 -> {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    SheetSection("字幕轨")
+                    if (ps.subtitleTracks.isEmpty()) {
+                        T("当前片源未检测到内嵌或外挂字幕", 10.sp, Palette.T3, modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp))
+                    } else {
+                        val offSelected = ps.subtitleDisabled || ps.subtitleTracks.none { it.selected }
+                        SheetRow(
+                            "关闭字幕", "隐藏当前视频的所有字幕轨", Modifier,
+                            tag = if (offSelected) "当前" else null,
+                            onClick = { ps.selectSubtitle(null); nav.toast("已关闭字幕") },
+                        ) { fg ->
+                            if (offSelected) Icon(Icons.Filled.Check, null, Modifier.size(14.dp), tint = fg)
+                        }
+                        ps.subtitleTracks.forEach { tr ->
+                            val isOn = !ps.subtitleDisabled && tr.selected
+                            SheetRow(
+                                tr.label, tr.detail, Modifier,
+                                tag = if (isOn) "当前" else if (tr.external) "外挂" else null,
+                                onClick = { ps.selectSubtitle(tr); nav.toast("字幕：${tr.label}") },
+                            ) { fg ->
+                                if (isOn) Icon(Icons.Filled.Check, null, Modifier.size(14.dp), tint = fg)
+                            }
+                        }
+                    }
+                    SheetSection("样式（全局记住）")
+                    SheetCycleRow(
+                        title = "字号",
+                        sub = "← → 或 OK 切换",
+                        valueText = SubtitleStyle.SIZES.getOrElse(Prefs.subSize) { SubtitleStyle.SIZES[1] }.first,
+                        onPrev = { Prefs.subSize = (Prefs.subSize + SubtitleStyle.SIZES.size - 1) % SubtitleStyle.SIZES.size },
+                        onNext = { Prefs.subSize = (Prefs.subSize + 1) % SubtitleStyle.SIZES.size },
+                    )
+                    SheetCycleRow(
+                        title = "外观",
+                        sub = "无底描边 / 半透黑底 / 黄字描边",
+                        valueText = SubtitleStyle.STYLES.getOrElse(Prefs.subStyle) { SubtitleStyle.STYLES[0] },
+                        onPrev = { Prefs.subStyle = (Prefs.subStyle + SubtitleStyle.STYLES.size - 1) % SubtitleStyle.STYLES.size },
+                        onNext = { Prefs.subStyle = (Prefs.subStyle + 1) % SubtitleStyle.STYLES.size },
+                    )
+                    SheetCycleRow(
+                        title = "位置",
+                        sub = "底部边距（避开黑边或硬字幕）",
+                        valueText = SubtitleStyle.BOTTOMS.getOrElse(Prefs.subBottom) { SubtitleStyle.BOTTOMS[1] }.first,
+                        onPrev = { Prefs.subBottom = (Prefs.subBottom + SubtitleStyle.BOTTOMS.size - 1) % SubtitleStyle.BOTTOMS.size },
+                        onNext = { Prefs.subBottom = (Prefs.subBottom + 1) % SubtitleStyle.BOTTOMS.size },
+                    )
+                    SheetSection("时间轴偏移（仅本集）")
+                    SheetCycleRow(
+                        title = "字幕同步",
+                        sub = "← 提前 0.5s · → 延迟 0.5s · OK 归零",
+                        valueText = SubtitleOffset.format(ps.subtitleOffsetMs),
+                        onPrev = { ps.shiftSubtitleOffset(-SubtitleOffset.STEP_MS) },
+                        onNext = { ps.shiftSubtitleOffset(SubtitleOffset.STEP_MS) },
+                        onClick = { ps.setSubtitleOffset(0L); nav.toast("字幕偏移已归零") },
+                    )
+                }
+            }
+            2 -> {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (ps.audioTracks.size > 1) {
+                        SheetSection("音轨（${ps.audioTracks.size}）")
+                        ps.audioTracks.forEach { tr ->
+                            SheetRow(
+                                tr.label, tr.detail, Modifier,
+                                tag = if (tr.selected) "当前" else null,
+                                onClick = { ps.selectAudio(tr); nav.toast("音轨：${tr.label} · ${tr.detail}") },
+                            ) { fg ->
+                                if (tr.selected) Icon(Icons.Filled.Check, null, Modifier.size(14.dp), tint = fg)
+                            }
+                        }
+                    } else if (ps.audioTracks.size == 1) {
+                        val tr = ps.audioTracks.first()
+                        T(
+                            "当前音轨：${tr.label} · ${tr.detail}",
+                            10.sp, Palette.T3,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+                        )
+                    }
+                    SheetSection("声音增强")
+                    SheetToggle("夜间音量", "压缩响度差：爆炸声不炸，对白不小", PlayerPrefs.nightVolume) { PlayerPrefs.nightVolume = !PlayerPrefs.nightVolume }
+                    SheetToggle("线路间音量统一", "换线路、换集时音量保持一致", PlayerPrefs.levelLines) { PlayerPrefs.levelLines = !PlayerPrefs.levelLines }
+                    SheetToggle("对白增强", "人声频段略微提亮", PlayerPrefs.dialogBoost) { PlayerPrefs.dialogBoost = !PlayerPrefs.dialogBoost }
+                }
+            }
             else -> {
-                SheetToggle("夜间音量", "压缩响度差：爆炸声不炸，对白不小", PlayerPrefs.nightVolume) { PlayerPrefs.nightVolume = !PlayerPrefs.nightVolume }
-                SheetToggle("线路间音量统一", "换线路、换集时音量保持一致", PlayerPrefs.levelLines) { PlayerPrefs.levelLines = !PlayerPrefs.levelLines }
-                SheetToggle("对白增强", "人声频段略微提亮", PlayerPrefs.dialogBoost) { PlayerPrefs.dialogBoost = !PlayerPrefs.dialogBoost }
-                Spacer(Modifier.weight(1f))
+                val aspect = AspectMode.of(Prefs.aspectMode)
+                val skip = Store.skipOf(ps.t.id)
+                val durSec = (ps.durMs / 1000L).toInt()
+                val curSec = (ps.here() / 1000L).toInt()
+                val remSec = (durSec - curSec).coerceAtLeast(0)
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    SheetSection("画面比例")
+                    SheetCycleRow(
+                        title = "画面比例",
+                        sub = "自适应 / 填充 / 拉伸 / 16:9 / 4:3（全局记住）",
+                        valueText = aspect.label,
+                        onPrev = { Prefs.aspectMode = (Prefs.aspectMode + AspectMode.entries.size - 1) % AspectMode.entries.size },
+                        onNext = { Prefs.aspectMode = (Prefs.aspectMode + 1) % AspectMode.entries.size },
+                    )
+                    if (ps.t.isEpisodic) {
+                        SheetSection("片头 / 片尾跳过（本剧记忆）")
+                        SheetCycleRow(
+                            title = "跳过片头",
+                            sub = "← → 或 OK 切档位，开播自动跳过",
+                            valueText = SkipLogic.formatSec(skip.introSec),
+                            onPrev = {
+                                val list = SkipLogic.INTRO_PRESETS
+                                val curIdx = list.indexOf(skip.introSec).let { if (it < 0) 0 else it }
+                                ps.setSkipIntro(list[(curIdx + list.size - 1) % list.size])
+                            },
+                            onNext = {
+                                val list = SkipLogic.INTRO_PRESETS
+                                val curIdx = list.indexOf(skip.introSec).let { if (it < 0) 0 else it }
+                                ps.setSkipIntro(list[(curIdx + 1) % list.size])
+                            },
+                        )
+                        if (curSec in 5..600) {
+                            SheetRow(
+                                "将当前位置设为片头",
+                                "当前 ${fmtTime(curSec)} · 后续剧集自动跳到这里",
+                                Modifier,
+                                onClick = { ps.setSkipIntro(curSec); nav.toast("已将 ${fmtTime(curSec)} 设为本剧片头") },
+                            ) { fg -> T("设为片头", 9.5.sp, fg.copy(alpha = 0.78f), FontWeight.SemiBold) }
+                        }
+                        SheetCycleRow(
+                            title = "跳过片尾",
+                            sub = "← → 或 OK 切档位，进入片尾自动下一集",
+                            valueText = SkipLogic.formatSec(skip.outroSec),
+                            onPrev = {
+                                val list = SkipLogic.OUTRO_PRESETS
+                                val curIdx = list.indexOf(skip.outroSec).let { if (it < 0) 0 else it }
+                                ps.setSkipOutro(list[(curIdx + list.size - 1) % list.size])
+                            },
+                            onNext = {
+                                val list = SkipLogic.OUTRO_PRESETS
+                                val curIdx = list.indexOf(skip.outroSec).let { if (it < 0) 0 else it }
+                                ps.setSkipOutro(list[(curIdx + 1) % list.size])
+                            },
+                        )
+                        if (durSec > 0 && remSec in 5..600) {
+                            SheetRow(
+                                "将当前剩余设为片尾",
+                                "剩余 ${fmtTime(remSec)} · 后续剧集剩这么多自动切集",
+                                Modifier,
+                                onClick = { ps.setSkipOutro(remSec); nav.toast("已将剩余 ${fmtTime(remSec)} 设为本剧片尾") },
+                            ) { fg -> T("设为片尾", 9.5.sp, fg.copy(alpha = 0.78f), FontWeight.SemiBold) }
+                        }
+                    }
+                    SheetSection("外部播放器")
+                    SheetRow(
+                        "用外部播放器打开",
+                        if (ps.currentPlayUrl != null) "调用本机 MX / VLC / Kodi / Nova 播放当前流" else "等待解析出播放地址后可用",
+                        Modifier,
+                        dim = ps.currentPlayUrl == null,
+                        onClick = {
+                            if (ps.currentPlayUrl == null) {
+                                nav.toast("还没有解析出播放地址")
+                            } else if (!ps.openExternal(ctx)) {
+                                nav.toast("未检测到可用的外部播放器（如 MX / VLC / Kodi / Nova）")
+                            }
+                        },
+                    ) { fg -> T("›", 15.sp, fg) }
+                }
             }
         }
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Hint("OK", if (tab == 1) "切换开关" else if (pos > 0) "切换，从 ${fmtTime(pos)} 继续" else "切换", 9.5.sp)
+            val okHint = when (tab) {
+                0 -> if (pos > 0) "切换，从 ${fmtTime(pos)} 继续" else "切换"
+                1 -> "选轨 / 切换 / 归零"
+                2 -> "选音轨 / 切换开关"
+                else -> "切换 / 设定"
+            }
+            Hint("OK", okHint, 9.5.sp)
             Hint(if (tab == 0) "◀" else "返回", "收起", 9.5.sp)
         }
+    }
+}
+
+@Composable
+private fun SheetSection(text: String) {
+    T(text, 9.5.sp, Palette.T3, FontWeight.SemiBold, modifier = Modifier.padding(start = 13.dp, top = 8.dp, bottom = 3.dp))
+}
+
+@Composable
+private fun SheetCycleRow(
+    title: String,
+    sub: String,
+    valueText: String,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onClick: () -> Unit = onNext,
+) {
+    val keys = Modifier.onPreviewKeyEvent { e ->
+        if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (e.key) {
+            Key.DirectionLeft -> { onPrev(); true }
+            Key.DirectionRight -> { onNext(); true }
+            else -> false
+        }
+    }
+    SheetRow(title, sub, keys, onClick = onClick) { fg ->
+        T("‹", 13.sp, fg.copy(alpha = 0.65f))
+        T(valueText, 11.sp, fg, FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 4.dp))
+        T("›", 13.sp, fg.copy(alpha = 0.65f))
     }
 }
 

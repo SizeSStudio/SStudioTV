@@ -79,11 +79,18 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import dev.personal.tv.data.Catalog
 import dev.personal.tv.data.Prefs
+import dev.personal.tv.data.Store
+import dev.personal.tv.media.AspectMode
+import dev.personal.tv.media.SkipLogic
+import dev.personal.tv.media.SubtitleOffset
+import dev.personal.tv.media.SubtitleStyle
 import dev.personal.tv.source.Eps
 import dev.personal.tv.source.Lines
 import dev.personal.tv.source.PlayLine
@@ -102,7 +109,7 @@ import dev.personal.tv.ui.theme.Palette
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
-private enum class Panel { EPISODES, LINES, SPEED }
+private enum class Panel { EPISODES, LINES, SUBTITLES, SPEED }
 private val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f, 3f)
 
 /**
@@ -138,6 +145,8 @@ fun PhonePlayer(r: Route.Player) {
     var gestureAutoHide by remember { mutableStateOf(false) }
     /** 拖进度条时先不跳，松手再跳 */
     var dragPos by remember { mutableStateOf<Float?>(null) }
+    /** 长按画面临时 2× 倍速状态 */
+    var boosting by remember { mutableStateOf(false) }
 
     OnAppHidden(onHide = { ps.onHidden() }, onShow = { ps.onShown(); controls = true })
     LaunchedEffect(ps.notice) { ps.notice?.let { nav.toast(it); ps.notice = null } }
@@ -158,31 +167,51 @@ fun PhonePlayer(r: Route.Player) {
     val dur = (ps.durMs / 1000).toInt()
     fun touch() { ps.touch(); poke = System.nanoTime() }
 
+    val aspect = AspectMode.of(Prefs.aspectMode)
+    val subSize = Prefs.subSize
+    val subStyle = Prefs.subStyle
+    val subBottom = Prefs.subBottom
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(
-            factory = {
-                PlayerView(it).apply {
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    layoutParams = ViewGroup.LayoutParams(-1, -1)
-                    player = ps.player
-                    setKeepContentOnPlayerReset(false)
-                }
-            },
-            update = { it.keepScreenOn = ps.awake },
-            onRelease = { it.player = null },
-            modifier = Modifier.fillMaxSize(),
-        )
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            AndroidView(
+                factory = {
+                    PlayerView(it).apply {
+                        useController = false
+                        resizeMode = aspect.resizeMode()
+                        layoutParams = ViewGroup.LayoutParams(-1, -1)
+                        player = ps.player
+                        setKeepContentOnPlayerReset(false)
+                        SubtitleStyle.applyTo(this, subSize, subStyle, subBottom)
+                    }
+                },
+                update = {
+                    it.keepScreenOn = ps.awake
+                    if (it.resizeMode != aspect.resizeMode()) it.resizeMode = aspect.resizeMode()
+                    SubtitleStyle.applyTo(it, subSize, subStyle, subBottom)
+                },
+                onRelease = { it.player = null },
+                modifier = aspect.containerModifier(),
+            )
+        }
         if (ps.status != null && ps.posMs == 0L || ps.fail != null) {
             Backdrop(t, Modifier.fillMaxSize().graphicsLayer { alpha = 0.3f }, silhouette = false, alignment = Alignment.Center)
         }
 
-        // ---------------- 手势层 ----------------
+        // ---------------- 手势层（含长按临时 2× 倍速） ----------------
         GestureLayer(
             ps, locked, activity,
             onTap = { touch(); controls = !controls; if (panel != null) panel = null },
             onGesture = { txt, autoHide -> gesture = txt; gestureAutoHide = autoHide; touch() },
+            onBoost = { boosting = it; touch() },
         )
+        if (boosting) {
+            Tx(
+                "▶▶ 2× 倍速播放中", 13.sp, Color.White, FontWeight.SemiBold,
+                modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.displayCutout)
+                    .padding(top = 14.dp).glassSurface(12.dp, GlassTone.PANEL).padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+        }
 
         // ---------------- 中间的提示 ----------------
         ps.status?.let { st ->
@@ -207,6 +236,11 @@ fun PhonePlayer(r: Route.Player) {
                     BigButton(height = 38.dp, onClick = { nav.openPansFromPlayer(ps.ep, ps.epName, ps.loginTarget(), ps.here()) }) { fg -> Tx("登录网盘", 14.sp, fg, FontWeight.SemiBold) }
                 }
                 BigButton(height = 38.dp, onClick = { panel = Panel.LINES }) { fg -> Tx("换线路", 14.sp, fg, FontWeight.SemiBold) }
+                if (ps.currentPlayUrl != null) {
+                    BigButton(height = 38.dp, onClick = {
+                        if (!ps.openExternal(ctx)) nav.toast("未检测到可用的外部播放器")
+                    }) { fg -> Tx("外部播", 14.sp, fg, FontWeight.SemiBold) }
+                }
                 BigButton(height = 38.dp, onClick = { nav.back() }) { fg -> Tx("退出", 14.sp, fg, FontWeight.SemiBold) }
             }
         }
@@ -333,7 +367,8 @@ fun PhonePlayer(r: Route.Player) {
                         }
                         if (t.isEpisodic && ps.nextName != null) CtlText("下一集") { ps.playNext(); touch() }
                         Spacer(Modifier.weight(1f))
-                        CtlText(if (ps.speed == 1f) "倍速" else "${fmtSpeed(ps.speed)}x") { panel = Panel.SPEED }
+                        CtlText("字幕") { panel = Panel.SUBTITLES }
+                        CtlText(if (ps.speed == 1f) "设置" else "${fmtSpeed(ps.speed)}x") { panel = Panel.SPEED }
                         if (t.isEpisodic && ps.episodeCount > 1) CtlText("选集") { panel = Panel.EPISODES }
                         CtlText(if (ps.discovered) "线路 ${ps.set.lines.size}" else "线路") { ps.discover(); panel = Panel.LINES }
                     }
@@ -361,6 +396,7 @@ fun PhonePlayer(r: Route.Player) {
                             nav.toast("切换到 ${l.siteName} · ${l.flag}" + if (at > 0) "，从 ${fmtTime(at)} 继续" else "")
                         }
                     }
+                    Panel.SUBTITLES -> SubtitlePanel(ps)
                     Panel.SPEED -> SpeedPanel(ps)
                     null -> {}
                 }
@@ -386,16 +422,44 @@ internal fun FullScreenLandscape(activity: Activity?) {
     }
 }
 
-/** 单击、双击、左右拖进度、上下调亮度音量 */
+/** 单击、双击、长按 2× 倍速、左右拖进度、上下调亮度音量 */
 @Composable
-private fun GestureLayer(ps: PlaySession, locked: Boolean, activity: Activity?, onTap: () -> Unit, onGesture: (String?, Boolean) -> Unit) {
+private fun GestureLayer(
+    ps: PlaySession,
+    locked: Boolean,
+    activity: Activity?,
+    onTap: () -> Unit,
+    onGesture: (String?, Boolean) -> Unit,
+    onBoost: (Boolean) -> Unit,
+) {
     val ctx = LocalContext.current
     val audio = remember { ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    var boosted by remember { mutableStateOf(false) }
+    var savedSpeed by remember { mutableFloatStateOf(1f) }
     Box(
         Modifier.fillMaxSize()
             .pointerInput(locked) {
                 detectTapGestures(
                     onTap = { onTap() },
+                    onPress = {
+                        try {
+                            tryAwaitRelease()
+                        } finally {
+                            if (boosted) {
+                                boosted = false
+                                ps.setRate(savedSpeed)
+                                onBoost(false)
+                            }
+                        }
+                    },
+                    onLongPress = if (locked) null else { _ ->
+                        if (ps.phase == PlaySession.Phase.PLAY && ps.playing) {
+                            savedSpeed = ps.speed
+                            boosted = true
+                            ps.setRate(2f)
+                            onBoost(true)
+                        }
+                    },
                     onDoubleTap = if (locked) null else { o ->
                         val w = size.width
                         val canSeek = ps.phase == PlaySession.Phase.PLAY && ps.durMs > 0
@@ -573,24 +637,140 @@ private fun LinePanel(ps: PlaySession, pos: Int, pick: (PlayLine) -> Unit) {
     }
 }
 
-/** 倍速和声音 */
+/** 字幕面板：轨道切换 + 样式 + 时间轴偏移 */
 @Composable
-private fun SpeedPanel(ps: PlaySession) {
-    PanelTitle("倍速", "当前 ${fmtSpeed(ps.speed)}x")
-    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        SPEEDS.forEach { s ->
-            val on = s == ps.speed
-            Box(
-                Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(8.dp)).background(if (on) Palette.T1 else Color.White.copy(alpha = 0.08f))
-                    .clickable { ps.setRate(s) },
-                contentAlignment = Alignment.Center,
-            ) { Tx("${fmtSpeed(s)}x", 13.sp, if (on) PC.Bg else Palette.T1, FontWeight.SemiBold) }
+private fun SubtitlePanel(ps: PlaySession) {
+    val nav = LocalNav.current
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
+        PanelTitle("字幕", if (ps.subtitleTracks.isEmpty()) "当前片源未检测到字幕轨" else "${ps.subtitleTracks.size} 条字幕轨")
+        if (ps.subtitleTracks.isNotEmpty()) {
+            val offSelected = ps.subtitleDisabled || ps.subtitleTracks.none { it.selected }
+            PhoneTrackRow("关闭字幕", "隐藏所有字幕", offSelected) { ps.selectSubtitle(null) }
+            ps.subtitleTracks.forEach { tr ->
+                val isOn = !ps.subtitleDisabled && tr.selected
+                PhoneTrackRow(tr.label, tr.detail, isOn) { ps.selectSubtitle(tr) }
+            }
+        }
+        Tx("字号", 13.sp, Palette.T3, FontWeight.SemiBold, modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 6.dp))
+        PhoneChoiceRow(SubtitleStyle.SIZES.map { it.first }, Prefs.subSize) { Prefs.subSize = it }
+        Tx("外观", 13.sp, Palette.T3, FontWeight.SemiBold, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
+        PhoneChoiceRow(SubtitleStyle.STYLES, Prefs.subStyle) { Prefs.subStyle = it }
+        Tx("位置", 13.sp, Palette.T3, FontWeight.SemiBold, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
+        PhoneChoiceRow(SubtitleStyle.BOTTOMS.map { it.first }, Prefs.subBottom) { Prefs.subBottom = it }
+        Tx("时间轴同步（${SubtitleOffset.format(ps.subtitleOffsetMs)}）", 13.sp, Palette.T3, FontWeight.SemiBold, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
+        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PhoneActionChip("-0.5s", Modifier.weight(1f)) { ps.shiftSubtitleOffset(-SubtitleOffset.STEP_MS) }
+            PhoneActionChip("归零", Modifier.weight(1f)) { ps.setSubtitleOffset(0L); nav.toast("字幕偏移已归零") }
+            PhoneActionChip("+0.5s", Modifier.weight(1f)) { ps.shiftSubtitleOffset(SubtitleOffset.STEP_MS) }
         }
     }
-    Tx("声音", 17.sp, weight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 22.dp, bottom = 6.dp))
-    SoundRow("夜间音量", "压缩响度差：爆炸声不炸，对白不小", PlayerPrefs.nightVolume) { PlayerPrefs.nightVolume = it }
-    SoundRow("线路间音量统一", "换线路、换集时音量保持一致", PlayerPrefs.levelLines) { PlayerPrefs.levelLines = it }
-    SoundRow("对白增强", "人声频段略微提亮", PlayerPrefs.dialogBoost) { PlayerPrefs.dialogBoost = it }
+}
+
+/** 播放设置面板：倍速 / 音轨 / 声音 / 画面比例 / 片头片尾跳过 / 外部播放器 */
+@Composable
+private fun SpeedPanel(ps: PlaySession) {
+    val nav = LocalNav.current
+    val ctx = LocalContext.current
+    val skip = Store.skipOf(ps.t.id)
+    val curSec = (ps.here() / 1000L).toInt()
+    val durSec = (ps.durMs / 1000L).toInt()
+    val remSec = (durSec - curSec).coerceAtLeast(0)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        PanelTitle("倍速", "当前 ${fmtSpeed(ps.speed)}x · 长按画面可临时 2×")
+        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SPEEDS.forEach { s ->
+                val on = s == ps.speed
+                Box(
+                    Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(8.dp)).background(if (on) Palette.T1 else Color.White.copy(alpha = 0.08f))
+                        .clickable { ps.setRate(s) },
+                    contentAlignment = Alignment.Center,
+                ) { Tx("${fmtSpeed(s)}x", 12.5.sp, if (on) PC.Bg else Palette.T1, FontWeight.SemiBold) }
+            }
+        }
+        Tx("画面比例", 15.sp, weight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 8.dp))
+        PhoneChoiceRow(AspectMode.entries.map { it.label }, Prefs.aspectMode) { Prefs.aspectMode = it }
+        if (ps.audioTracks.size > 1) {
+            Tx("音轨", 15.sp, weight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 4.dp))
+            ps.audioTracks.forEach { tr ->
+                PhoneTrackRow(tr.label, tr.detail, tr.selected) { ps.selectAudio(tr) }
+            }
+        }
+        if (ps.t.isEpisodic) {
+            Tx("跳过片头 · ${SkipLogic.formatSec(skip.introSec)}", 15.sp, weight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 8.dp))
+            PhoneChoiceRow(SkipLogic.INTRO_PRESETS.map { SkipLogic.formatSec(it) }, SkipLogic.INTRO_PRESETS.indexOf(skip.introSec)) {
+                ps.setSkipIntro(SkipLogic.INTRO_PRESETS[it])
+            }
+            if (curSec in 5..600) {
+                Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp)) {
+                    PhoneActionChip("将当前位置（${fmtTime(curSec)}）设为片头", Modifier.fillMaxWidth()) {
+                        ps.setSkipIntro(curSec); nav.toast("已将 ${fmtTime(curSec)} 设为本剧片头")
+                    }
+                }
+            }
+            Tx("跳过片尾 · ${SkipLogic.formatSec(skip.outroSec)}", 15.sp, weight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 8.dp))
+            PhoneChoiceRow(SkipLogic.OUTRO_PRESETS.map { SkipLogic.formatSec(it) }, SkipLogic.OUTRO_PRESETS.indexOf(skip.outroSec)) {
+                ps.setSkipOutro(SkipLogic.OUTRO_PRESETS[it])
+            }
+            if (durSec > 0 && remSec in 5..600) {
+                Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp)) {
+                    PhoneActionChip("将当前剩余（${fmtTime(remSec)}）设为片尾", Modifier.fillMaxWidth()) {
+                        ps.setSkipOutro(remSec); nav.toast("已将剩余 ${fmtTime(remSec)} 设为本剧片尾")
+                    }
+                }
+            }
+        }
+        Tx("声音", 15.sp, weight = FontWeight.Bold, modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 4.dp))
+        SoundRow("夜间音量", "压缩响度差：爆炸声不炸，对白不小", PlayerPrefs.nightVolume) { PlayerPrefs.nightVolume = it }
+        SoundRow("线路间音量统一", "换线路、换集时音量保持一致", PlayerPrefs.levelLines) { PlayerPrefs.levelLines = it }
+        SoundRow("对白增强", "人声频段略微提亮", PlayerPrefs.dialogBoost) { PlayerPrefs.dialogBoost = it }
+        if (ps.currentPlayUrl != null) {
+            Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
+                PhoneActionChip("用外部播放器打开（MX / VLC / Kodi）", Modifier.fillMaxWidth()) {
+                    if (!ps.openExternal(ctx)) nav.toast("未检测到可用的外部播放器")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneTrackRow(title: String, sub: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .background(if (selected) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+            .padding(horizontal = 20.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Tx(title, 13.5.sp, if (selected) Palette.Douban else Palette.T1, if (selected) FontWeight.SemiBold else FontWeight.Normal)
+            if (sub.isNotEmpty()) Tx(sub, 11.sp, Palette.T3)
+        }
+        if (selected) Tx("当前", 11.sp, Palette.Douban, FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun PhoneChoiceRow(options: List<String>, selected: Int, onPick: (Int) -> Unit) {
+    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        options.forEachIndexed { i, label ->
+            val on = i == selected
+            Box(
+                Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(8.dp))
+                    .background(if (on) Palette.T1 else Color.White.copy(alpha = 0.08f))
+                    .clickable { onPick(i) },
+                contentAlignment = Alignment.Center,
+            ) { Tx(label, 11.5.sp, if (on) PC.Bg else Palette.T1, FontWeight.Medium) }
+        }
+    }
+}
+
+@Composable
+private fun PhoneActionChip(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.height(34.dp).clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.10f))
+            .clickable(onClick = onClick).padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) { Tx(text, 12.sp, Palette.T1, FontWeight.Medium) }
 }
 
 @Composable

@@ -449,6 +449,8 @@ object Store {
     val hidden: SnapshotStateList<String> = mutableStateListOf()
     val wishOps = mutableStateMapOf<String, dev.personal.tv.link.SyncOp>()
     val hiddenOps = mutableStateMapOf<String, dev.personal.tv.link.SyncOp>()
+    /** 单剧片头/片尾跳过配置（titleId -> SkipSpec），随 store.json 持久化 */
+    val skips = mutableStateMapOf<String, SkipSpec>()
 
     private lateinit var file: File
     private class Saved(
@@ -457,6 +459,7 @@ object Store {
         val hidden: List<String>?,
         val wishOps: Map<String, dev.personal.tv.link.SyncOp>? = null,
         val hiddenOps: Map<String, dev.personal.tv.link.SyncOp>? = null,
+        val skips: Map<String, SkipSpec>? = null,
     )
 
     @OptIn(FlowPreview::class)
@@ -482,13 +485,17 @@ object Store {
                     loaded.wishOps?.forEach { (k, v) -> if (k != null && v != null) wishOps.putIfAbsent(k, v) }
                     @Suppress("SENSELESS_COMPARISON")
                     loaded.hiddenOps?.forEach { (k, v) -> if (k != null && v != null) hiddenOps.putIfAbsent(k, v) }
+                    @Suppress("SENSELESS_COMPARISON")
+                    loaded.skips?.forEach { (k, v) ->
+                        if (k != null && v != null && (v.introSec > 0 || v.outroSec > 0)) skips.putIfAbsent(k, v)
+                    }
                     // 兼容老版本 store.json：已有条目给一个基准时间戳 1，不覆盖后续真实操作
                     wish.forEach { id -> wishOps.putIfAbsent(id, dev.personal.tv.link.SyncOp(true, 1L)) }
                     hidden.forEach { id -> hiddenOps.putIfAbsent(id, dev.personal.tv.link.SyncOp(true, 1L)) }
                 }
             }
             snapshotFlow {
-                Saved(progress.values.toList(), wish.toList(), hidden.toList(), wishOps.toMap(), hiddenOps.toMap())
+                Saved(progress.values.toList(), wish.toList(), hidden.toList(), wishOps.toMap(), hiddenOps.toMap(), skips.toMap())
             }.drop(1).debounce(800).collect { saved ->
                 runCatching { saveJson(file, saved) }.onFailure { Log.w("Store", "save", it) }
             }
@@ -499,6 +506,17 @@ object Store {
         progress[id]?.let {
             progress[id] = it.copy(hiddenFromContinue = true, lastWatched = maxOf(it.lastWatched + 1L, System.currentTimeMillis()))
         }
+    }
+
+    fun skipOf(id: String): SkipSpec = skips[id] ?: SkipSpec()
+
+    fun setSkip(id: String, introSec: Int? = null, outroSec: Int? = null) {
+        val cur = skipOf(id)
+        val next = SkipSpec(
+            introSec = (introSec ?: cur.introSec).coerceIn(0, 600),
+            outroSec = (outroSec ?: cur.outroSec).coerceIn(0, 600),
+        )
+        if (next.introSec == 0 && next.outroSec == 0) skips.remove(id) else skips[id] = next
     }
 
     fun continueWatching(): List<Pair<Title, Progress>> =
