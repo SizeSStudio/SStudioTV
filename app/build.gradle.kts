@@ -15,8 +15,8 @@ android {
         applicationId = "com.sstudio.piandan"
         minSdk = 23
         targetSdk = 35
-        versionCode = 40
-        versionName = "0.9.19"
+        versionCode = 41
+        versionName = "0.9.20"
         resValue("string", "app_name", "SStudioTV")
     }
 
