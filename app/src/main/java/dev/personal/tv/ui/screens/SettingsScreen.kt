@@ -54,6 +54,7 @@ import androidx.tv.material3.Text
 import dev.personal.tv.audio.AudioFx
 import dev.personal.tv.data.Prefs
 import dev.personal.tv.data.SearchIndex
+import dev.personal.tv.media.MediaCache
 import dev.personal.tv.source.Lines
 import dev.personal.tv.source.PanLogin
 import dev.personal.tv.source.SiteCfg
@@ -107,7 +108,13 @@ fun SettingsScreen() {
     var showCrash by remember { mutableStateOf(false) }
     var showLink by remember { mutableStateOf(false) }
     var linkCloseTick by remember { mutableIntStateOf(0) }
+    var cacheStats by remember { mutableStateOf<MediaCache.CacheStats?>(null) }
+    var clearingCache by remember { mutableStateOf(false) }
+    var clearArmedAt by remember { mutableStateOf(0L) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        cacheStats = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MediaCache.cacheStats(ctx) }
+    }
     LaunchedEffect(linkCloseTick) {
         if (linkCloseTick == 0) return@LaunchedEffect
         withFrameNanos { }; delay(60); runCatching { linkQrReq.requestFocus() }
@@ -198,10 +205,47 @@ fun SettingsScreen() {
             Row("预缓存", "播起来以后，后台把这集后面的部分和下一集存好，网慢也不卡；用流量时不存", leftMod("precache"), onClick = { Prefs.precache = !Prefs.precache }) { fg ->
                 Toggle(Prefs.precache, onLight = fg == Palette.Bg)
             }
+            Row("直播换台方向反转", "开启后：上键切下一台，下键切上一台", leftMod("liveInvert"), onClick = { Prefs.liveInvertZap = !Prefs.liveInvertZap }) { fg ->
+                Toggle(Prefs.liveInvertZap, onLight = fg == Palette.Bg)
+            }
             Section("显示")
             ScaleRow("文字大小", "整个界面的字", Prefs.textScale, Prefs.TEXT_RANGE, Prefs.textDefault, leftMod("text")) { Prefs.textScale = it }
             ScaleRow("海报大小", "首页、找片、搜索、站点的海报", Prefs.posterScale, Prefs.POSTER_RANGE, Prefs.posterDefault, leftMod("poster")) { Prefs.posterScale = it }
-            Section("片库")
+            Section("存储与片库")
+            val cs = cacheStats
+            val clearArmed = clearArmedAt > 0L && System.currentTimeMillis() - clearArmedAt < 4_000L
+            Row(
+                when {
+                    clearingCache -> "清理缓存 · 正在清理…"
+                    cs != null -> "清理缓存 · ${MediaCache.formatBytes(cs.totalBytes)}"
+                    else -> "清理缓存 · 统计中…"
+                },
+                when {
+                    clearArmed -> "再按一次 OK 确认清理（保留片源、网盘登录、想看和观看进度）"
+                    cs != null -> "视频 ${MediaCache.formatBytes(cs.mediaBytes)} · 海报 ${MediaCache.formatBytes(cs.posterBytes)} · 豆瓣/插件 ${MediaCache.formatBytes(cs.doubanBytes + cs.pluginBytes)}"
+                    else -> "释放播放缓冲、海报与豆瓣临时缓存，不删片源和记录"
+                },
+                leftMod("cache"),
+                onClick = {
+                    if (clearingCache) return@Row
+                    val now = System.currentTimeMillis()
+                    if (clearArmedAt > 0L && now - clearArmedAt < 4_000L) {
+                        clearArmedAt = 0L
+                        clearingCache = true
+                        scope.launch {
+                            val after = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MediaCache.clearCache(ctx) }
+                            cacheStats = after
+                            clearingCache = false
+                            nav.toast("缓存已清理，当前占用 ${MediaCache.formatBytes(after.totalBytes)}")
+                        }
+                    } else {
+                        clearArmedAt = now
+                        nav.toast("再按一次 OK 确认清理缓存（不删片源和记录）")
+                    }
+                },
+            ) { fg ->
+                T(if (clearArmed) "确认" else "清理", 10.sp, fg.copy(alpha = 0.8f), FontWeight.SemiBold)
+            }
             Row(
                 if (SearchIndex.size > 0) "搜索索引 · ${SearchIndex.size} 部" else "搜索索引 · 按需加载",
                 SearchIndex.progress?.let { "正在建索引 $it 组，建完前也能搜" } ?: "打开搜索时自动载入本地片名索引，省内存不拖慢开机",

@@ -73,6 +73,8 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import dev.personal.tv.audio.AudioFx
+import dev.personal.tv.data.Prefs
+import dev.personal.tv.media.AspectMode
 import dev.personal.tv.source.Channel
 import dev.personal.tv.source.Live
 import dev.personal.tv.source.Net
@@ -80,6 +82,7 @@ import dev.personal.tv.source.Sources
 import dev.personal.tv.ui.LocalNav
 import dev.personal.tv.ui.Route
 import dev.personal.tv.ui.components.OnAppHidden
+import dev.personal.tv.ui.screens.LiveZapLogic
 import dev.personal.tv.ui.screens.why
 import dev.personal.tv.ui.theme.Palette
 import kotlinx.coroutines.delay
@@ -176,6 +179,8 @@ fun PhoneLivePlayer(r: Route.LivePlay) {
     var poke by remember { mutableLongStateOf(0L) }
     var list by remember { mutableStateOf(false) }
     var awake by remember { mutableStateOf(false) }
+    var bufferingSince by remember { mutableLongStateOf(0L) }
+    var autoSwitchTries by remember { mutableIntStateOf(0) }
     val ch = groups.getOrNull(gi)?.channels?.getOrNull(ci)
 
     val player = remember {
@@ -187,10 +192,11 @@ fun PhoneLivePlayer(r: Route.LivePlay) {
         ExoPlayer.Builder(ctx, AudioFx.renderers(ctx)).setMediaSourceFactory(DefaultMediaSourceFactory(ds)).build()
     }
 
-    fun tune() {
+    fun tune(statusHint: String = "正在连接…") {
         val c = groups.getOrNull(gi)?.channels?.getOrNull(ci) ?: return
         val u = c.urls.getOrNull(ui) ?: return
-        status = "正在连接…"
+        status = statusHint
+        bufferingSince = System.currentTimeMillis()
         Live.lastChannel = c.name
         val item = MediaItem.Builder().setUri(u).apply {
             if (u.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8)
@@ -208,7 +214,7 @@ fun PhoneLivePlayer(r: Route.LivePlay) {
             if (c < 0) { g = (g - 1 + groups.size) % groups.size; c = groups[g].channels.size - 1 }
             else { g = (g + 1) % groups.size; c = 0 }
         }
-        gi = g; ci = c; ui = 0
+        gi = g; ci = c; ui = 0; autoSwitchTries = 0
         tune()
         poke = System.nanoTime()
     }
@@ -217,15 +223,28 @@ fun PhoneLivePlayer(r: Route.LivePlay) {
         val l = object : Player.Listener {
             override fun onPlaybackStateChanged(s: Int) {
                 when (s) {
-                    Player.STATE_BUFFERING -> if (status == null) status = "缓冲中…"
-                    Player.STATE_READY -> status = null
+                    Player.STATE_BUFFERING -> {
+                        if (bufferingSince == 0L) bufferingSince = System.currentTimeMillis()
+                        if (status == null) status = "缓冲中…"
+                    }
+                    Player.STATE_READY -> {
+                        status = null
+                        bufferingSince = 0L
+                        autoSwitchTries = 0
+                    }
                 }
                 awake = s == Player.STATE_READY || s == Player.STATE_BUFFERING
             }
             override fun onPlayerError(e: PlaybackException) {
                 val c = groups.getOrNull(gi)?.channels?.getOrNull(ci) ?: return
-                if (ui + 1 < c.urls.size) { ui++; tune(); return }
+                if (c.urls.size > 1 && autoSwitchTries + 1 < c.urls.size) {
+                    autoSwitchTries++
+                    ui = (ui + 1) % c.urls.size
+                    tune("当前信号不可用，自动切换信号 ${ui + 1}/${c.urls.size}…")
+                    return
+                }
                 awake = false
+                bufferingSince = 0L
                 status = "「${c.name}」暂时看不了（${why(e)}），换个台试试"
                 controls = true
             }
@@ -234,24 +253,40 @@ fun PhoneLivePlayer(r: Route.LivePlay) {
         tune()
         onDispose { player.removeListener(l); player.release() }
     }
+    LaunchedEffect(bufferingSince, gi, ci, ui) {
+        if (bufferingSince <= 0L) return@LaunchedEffect
+        delay(LiveZapLogic.STALL_SWITCH_MS)
+        val c = groups.getOrNull(gi)?.channels?.getOrNull(ci) ?: return@LaunchedEffect
+        if (bufferingSince > 0L && c.urls.size > 1 && autoSwitchTries + 1 < c.urls.size) {
+            autoSwitchTries++
+            ui = (ui + 1) % c.urls.size
+            tune("当前信号超时，自动切换信号 ${ui + 1}/${c.urls.size}…")
+        }
+    }
     OnAppHidden(onHide = { player.stop() }, onShow = { tune() })
     LaunchedEffect(controls, poke, list) { if (controls && !list) { delay(4500); controls = false } }
     BackHandler(enabled = list) { list = false }
 
+    val aspect = AspectMode.of(Prefs.aspectMode)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(
-            factory = {
-                PlayerView(it).apply {
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    layoutParams = ViewGroup.LayoutParams(-1, -1)
-                    this.player = player
-                }
-            },
-            update = { it.keepScreenOn = awake },
-            onRelease = { it.player = null },
-            modifier = Modifier.fillMaxSize(),
-        )
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            AndroidView(
+                factory = {
+                    PlayerView(it).apply {
+                        useController = false
+                        resizeMode = aspect.resizeMode()
+                        layoutParams = ViewGroup.LayoutParams(-1, -1)
+                        this.player = player
+                    }
+                },
+                update = {
+                    it.keepScreenOn = awake
+                    if (it.resizeMode != aspect.resizeMode()) it.resizeMode = aspect.resizeMode()
+                },
+                onRelease = { it.player = null },
+                modifier = aspect.containerModifier(),
+            )
+        }
         Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { if (list) list = false else { controls = !controls; poke = System.nanoTime() } } })
         status?.let { Tx(it, 14.sp, Palette.T2, modifier = Modifier.align(Alignment.Center).padding(horizontal = 40.dp), lines = 3) }
 
@@ -281,7 +316,11 @@ fun PhoneLivePlayer(r: Route.LivePlay) {
                     LiveBtn("下一台") { move(1) }
                     if ((ch?.urls?.size ?: 0) > 1) LiveBtn("换信号") {
                         val n = ch!!.urls.size
-                        ui = (ui + 1) % n; tune(); poke = System.nanoTime()
+                        ui = (ui + 1) % n; autoSwitchTries = 0; tune(); poke = System.nanoTime()
+                    }
+                    LiveBtn(aspect.label) {
+                        Prefs.aspectMode = (Prefs.aspectMode + 1) % AspectMode.entries.size
+                        poke = System.nanoTime()
                     }
                     Spacer(Modifier.weight(1f))
                     LiveBtn("频道列表") { list = true }

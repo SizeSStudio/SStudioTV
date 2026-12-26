@@ -72,6 +72,73 @@ object MediaCache {
     /** 下载占了多少空间 */
     fun downloadBytes(): Long = runCatching { downloads.cacheSpace }.getOrDefault(0L)
 
+    /** 可安全清理的缓存占用明细（不含片源配置、网盘登录、想看与观看进度、离线下载） */
+    data class CacheStats(
+        val mediaBytes: Long,
+        val posterBytes: Long,
+        val doubanBytes: Long,
+        val pluginBytes: Long,
+    ) {
+        val totalBytes: Long get() = mediaBytes + posterBytes + doubanBytes + pluginBytes
+    }
+
+    /** 统计各项可清理缓存大小（阻塞 IO，放后台线程调用） */
+    fun cacheStats(ctx: Context): CacheStats {
+        val c = ctx.applicationContext
+        val media = dirSize(File(c.cacheDir, "media"))
+        val posters = dirSize(File(c.cacheDir, "posters"))
+        val douban = dirSize(File(c.filesDir, "douban"))
+        val plugin = dirSize(File(c.cacheDir, "jar")) + dirSize(File(c.cacheDir, "spider-out"))
+        return CacheStats(media, posters, douban, plugin)
+    }
+
+    /**
+     * 一键清理可重建缓存（播放缓冲、海报图、豆瓣接口缓存、插件临时缓存）：
+     * 绝不触碰 sources.xml / pan_login / store.json / catalog.json / configs / downloads。
+     */
+    @kotlin.OptIn(coil.annotation.ExperimentalCoilApi::class)
+    fun clearCache(ctx: Context): CacheStats {
+        val c = ctx.applicationContext
+        // 1. 清理 ExoPlayer 播放缓存（通过 SimpleCache API 逐键移除，不破坏已打开的索引）
+        runCatching {
+            val cache = play
+            cache.keys.toList().forEach { k -> runCatching { cache.removeResource(k) } }
+        }
+        // 2. 清理 Coil 海报内存与磁盘缓存
+        runCatching {
+            val loader = coil.Coil.imageLoader(c)
+            loader.memoryCache?.clear()
+            loader.diskCache?.clear()
+        }
+        clearDir(File(c.cacheDir, "posters"))
+        // 3. 清理豆瓣接口磁盘缓存与插件临时缓存
+        clearDir(File(c.filesDir, "douban"))
+        clearDir(File(c.cacheDir, "jar"))
+        clearDir(File(c.cacheDir, "spider-out"))
+        return cacheStats(c)
+    }
+
+    fun formatBytes(bytes: Long): String = when {
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
+        bytes < 1024L * 1024L * 1024L -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+        else -> "%.2f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
+    }
+
+    private fun dirSize(f: File): Long {
+        if (!f.exists()) return 0L
+        if (f.isFile) return f.length()
+        return f.listFiles()?.sumOf { dirSize(it) } ?: 0L
+    }
+
+    private fun clearDir(dir: File) {
+        if (!dir.isDirectory) return
+        dir.listFiles()?.forEach { child ->
+            if (child.isDirectory) clearDir(child)
+            runCatching { child.delete() }
+        }
+    }
+
     /** 现在是不是按流量计费的网络（手机流量、热点）：这时不预缓存 */
     fun metered(): Boolean = runCatching {
         (app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered

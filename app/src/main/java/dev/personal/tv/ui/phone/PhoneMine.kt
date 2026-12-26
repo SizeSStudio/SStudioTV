@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.google.gson.JsonObject
 import dev.personal.tv.data.Prefs
+import dev.personal.tv.media.MediaCache
 import dev.personal.tv.source.Lines
 import dev.personal.tv.source.PanLogin
 import dev.personal.tv.source.PluginPortal
@@ -101,7 +102,13 @@ fun PhoneMine(header: Boolean = true) {
     }
     var prefsOpen by remember { mutableStateOf(false) }
     var uiAsk by remember { mutableStateOf<UiMode.Choice?>(null) }
+    var cacheStats by remember { mutableStateOf<MediaCache.CacheStats?>(null) }
+    var confirmClearCache by remember { mutableStateOf(false) }
+    var clearingCache by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        cacheStats = withContext(Dispatchers.IO) { MediaCache.cacheStats(ctx) }
+    }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         if (header) Tx("我的", 22.sp, weight = FontWeight.ExtraBold, modifier = Modifier.statusBarsPadding().padding(start = PC.Edge, top = 8.dp, bottom = 8.dp))
@@ -216,6 +223,19 @@ fun PhoneMine(header: Boolean = true) {
             }) {
                 PhoneSwitch(Prefs.dlMetered) { Prefs.dlMetered = it; dev.personal.tv.media.Downloads.applyRequirements() }
             }
+            Divider()
+            val cs = cacheStats
+            SettingRow(
+                when {
+                    clearingCache -> "清理缓存 · 清理中…"
+                    cs != null -> "清理缓存 · ${MediaCache.formatBytes(cs.totalBytes)}"
+                    else -> "清理缓存 · 统计中…"
+                },
+                cs?.let {
+                    "视频 ${MediaCache.formatBytes(it.mediaBytes)} · 海报 ${MediaCache.formatBytes(it.posterBytes)} · 豆瓣/插件 ${MediaCache.formatBytes(it.doubanBytes + it.pluginBytes)}"
+                } ?: "释放播放缓冲、海报与豆瓣缓存（不删片源和观看记录）",
+                onClick = { if (!clearingCache) confirmClearCache = true },
+            ) { Arrow() }
         }
 
         Group("界面")
@@ -277,6 +297,28 @@ fun PhoneMine(header: Boolean = true) {
         Tx(
             "SStudioTV $version · 不自带片源，想看、观看记录都只存在本机",
             11.5.sp, Palette.T3, lines = 2, modifier = Modifier.padding(start = PC.Edge, end = PC.Edge, top = 20.dp),
+        )
+    }
+
+    if (confirmClearCache) {
+        AlertDialog(
+            onDismissRequest = { confirmClearCache = false },
+            containerColor = PC.Card2,
+            title = { Text("清理临时缓存？") },
+            text = { Text("将清理播放缓冲、海报图、豆瓣接口缓存与插件临时文件；片源配置、网盘登录、想看、观看进度和离线下载均会保留。") },
+            confirmButton = {
+                TextButton({
+                    confirmClearCache = false
+                    clearingCache = true
+                    scope.launch {
+                        val after = withContext(Dispatchers.IO) { MediaCache.clearCache(ctx) }
+                        cacheStats = after
+                        clearingCache = false
+                        nav.toast("缓存已清理，当前占用 ${MediaCache.formatBytes(after.totalBytes)}")
+                    }
+                }) { Text("清理", color = Palette.Douban) }
+            },
+            dismissButton = { TextButton({ confirmClearCache = false }) { Text("算了", color = Palette.T2) } },
         )
     }
 
