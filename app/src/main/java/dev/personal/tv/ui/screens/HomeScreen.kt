@@ -59,6 +59,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.draw.shadow
@@ -88,6 +89,7 @@ import dev.personal.tv.ui.components.Focusable
 import dev.personal.tv.ui.components.GlassTone
 import dev.personal.tv.ui.components.Hint
 import dev.personal.tv.ui.components.NoScroll
+import dev.personal.tv.ui.components.PillButton
 import dev.personal.tv.ui.components.PosterCard
 import dev.personal.tv.ui.components.ProgressLine
 import dev.personal.tv.ui.components.SectionTitle
@@ -108,6 +110,7 @@ import dev.personal.tv.ui.theme.Dimens
 import dev.personal.tv.ui.theme.Palette
 import dev.personal.tv.ui.theme.TvScale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val Bg = Palette.Bg
 
@@ -118,6 +121,7 @@ private data class HomeActionTrigger(val title: Title, val progress: Progress?, 
 @Composable
 fun HomeScreen(mem: FocusMemory) {
     val nav = LocalNav.current
+    val scope = rememberCoroutineScope()
     val cw by remember { derivedStateOf { Store.continueWatching() } }
     val hot by remember { derivedStateOf { Catalog.hot().filter { it.id !in Store.progress }.take(14) } }
     /** 热门海报宽度，跟设置里的「海报大小」 */
@@ -230,9 +234,23 @@ fun HomeScreen(mem: FocusMemory) {
             when {
                 focused != null -> HeroInfo(focused, Store.progress[focused.id], hot.indexOf(focused))
                 Catalog.loading -> T("正在获取片单…", 13.sp, Palette.T2)
-                Catalog.error != null -> Column {
+                Catalog.error != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     T("首页暂时没有内容", 20.sp, weight = FontWeight.SemiBold)
-                    T(Catalog.error!!, 11.sp, Palette.T3, modifier = Modifier.padding(top = 6.dp))
+                    T(Catalog.error!!, 11.sp, Palette.T3)
+                    PillButton(
+                        onClick = {
+                            scope.launch {
+                                val ok = Catalog.refreshHot(force = true)
+                                nav.toast(if (ok) "已更新豆瓣最新热门" else (Catalog.error ?: "豆瓣刷新失败"))
+                            }
+                        },
+                        modifier = Modifier.padding(top = 4.dp).remembered(mem, "hot:retry", isDefault = cw.isEmpty() && !Sources.empty),
+                        height = 32.dp,
+                        primary = true,
+                    ) { fg ->
+                        Icon(Icons.Filled.Refresh, null, Modifier.size(13.dp), tint = fg)
+                        T("重新获取豆瓣片单", 11.sp, fg, FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -322,7 +340,20 @@ fun HomeScreen(mem: FocusMemory) {
                                     t, if (t.name.length > 4) 9.sp else 10.sp, 6.dp,
                                     Modifier.size(hotW, hotW * 1.5f).focusRequester(reqFor(key)).remembered(mem, key, isDefault = !Sources.empty && cw.isEmpty() && t == hot.first()),
                                     onClick = { nav.openDetail(t.id) },
-                                    onMenu = { nav.posterMenu(t, onHidden = { afterHideHot(t) }) },
+                                    onMenu = {
+                                        nav.posterMenu(
+                                            t,
+                                            extra = listOf(
+                                                MenuItem("刷新豆瓣最新热门") {
+                                                    scope.launch {
+                                                        val ok = Catalog.refreshHot(force = true)
+                                                        nav.toast(if (ok) "已刷新豆瓣最新热门" else (Catalog.error ?: "豆瓣刷新失败"))
+                                                    }
+                                                },
+                                            ),
+                                            onHidden = { afterHideHot(t) },
+                                        )
+                                    },
                                     onFocus = { focusedId = t.id; lastHotId = t.id },
                                 )
                             }

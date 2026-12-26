@@ -132,6 +132,8 @@ class MainActivity : ComponentActivity() {
                 if (!dev.personal.tv.link.TvLinkServer.running) dev.personal.tv.link.TvLinkServer.start(applicationContext)
                 else dev.personal.tv.link.TvLinkServer.refreshAddress()
             }
+            // 电视长驻待机唤醒或上次启动断网后回到前台，自动检查并刷新最新豆瓣热门
+            dev.personal.tv.data.Catalog.refreshHotIfStale()
         }
         if (isPhoneMode) {
             dev.personal.tv.link.TvLinkClient.autoSyncIfDue()

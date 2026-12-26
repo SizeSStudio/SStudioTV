@@ -6,6 +6,7 @@ import android.os.IBinder
 import android.util.Log
 import dev.personal.tv.source.JarLoader
 import dev.personal.tv.source.LocalServer
+import dev.personal.tv.source.VodJson
 import com.github.catvod.crawler.SpiderApi
 import java.io.File
 import java.util.concurrent.Callable
@@ -58,7 +59,7 @@ class SpiderService : Service() {
                     val r = when (method) {
                         "home" -> sp.homeContent(true)
                         "homeVideo" -> sp.homeVideoContent()
-                        "category" -> sp.categoryContent(a[0], a[1], true, HashMap())
+                        "category" -> sp.categoryContent(a[0], a[1], true, VodJson.decodeExtend(a.getOrNull(2)))
                         "search" -> sp.searchContent(a[0], false)
                         "detail" -> sp.detailContent(listOf(a[0]))
                         "play" -> sp.playerContent(a[0], a[1], a.drop(2))

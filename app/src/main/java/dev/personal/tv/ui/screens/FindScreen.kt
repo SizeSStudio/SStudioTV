@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
@@ -37,6 +38,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateListOf
@@ -107,7 +109,12 @@ internal val REGIONS = listOf(
     "全部地区", "华语", "欧美", "中国大陆", "中国香港", "中国台湾", "美国", "英国",
     "日本", "韩国", "泰国", "法国", "德国", "西班牙", "印度",
 )
-internal val YEARS = listOf("全部年代", "2026", "2025", "2024", "2023", "2020年代", "2010年代", "2000年代", "90年代", "80年代", "70年代")
+internal fun buildYears(currentYear: Int = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)): List<String> {
+    val top = maxOf(currentYear, 2026)
+    return listOf("全部年代") + (top downTo 2023).map { it.toString() } + listOf("2020年代", "2010年代", "2000年代", "90年代", "80年代", "70年代")
+}
+
+internal val YEARS = buildYears()
 internal val SCORES = listOf("不限分数" to 0f, "7.5 分以上" to 7.5f, "8 分以上" to 8f, "9 分以上" to 9f)
 
 /** 类别 → 豆瓣大类和固定标签 */
@@ -142,7 +149,13 @@ fun FindScreen(mem: FocusMemory, embedded: Boolean = false) {
     val page = remember(filterKey) { FindPages.get(filterKey) }
     val scope = rememberCoroutineScope()
     fun more() = filter.more(page, scope)
-    LaunchedEffect(filterKey) { if (page.ids.isEmpty()) more() }
+    fun refresh() = filter.refresh(page, scope)
+    LaunchedEffect(filterKey) {
+        when {
+            page.ids.isEmpty() -> more()
+            page.isStale(LISTS[list].second) -> refresh()
+        }
+    }
     val titles = page.ids.mapNotNull { Catalog.get(it) }.filter { it.id !in Store.hidden }
 
     val grid = rememberLazyGridState()
@@ -256,9 +269,26 @@ fun FindScreen(mem: FocusMemory, embedded: Boolean = false) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(Icons.Filled.Refresh, null, Modifier.size(12.dp), tint = if (f) Palette.Bg else Palette.T2)
+                        Icon(Icons.Filled.Close, null, Modifier.size(12.dp), tint = if (f) Palette.Bg else Palette.T2)
                         T("重置", 10.sp, if (f) Palette.Bg else Palette.T2, if (f) FontWeight.SemiBold else FontWeight.Medium)
                     }
+                }
+            }
+            Focusable(
+                onClick = { refresh() },
+                modifier = Modifier.remembered(mem, "refresh"),
+                corner = 8.dp, scale = 1.04f, ring = false,
+                onFocus = { lastHeaderOnFilter = true },
+            ) { f ->
+                Row(
+                    Modifier.heightIn(min = 28.dp)
+                        .then(if (f) Modifier.focusBubbleSurface(8.dp) else Modifier.background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(8.dp)))
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(Icons.Filled.Refresh, null, Modifier.size(12.dp), tint = if (f) Palette.Bg else Palette.T2)
+                    T(if (page.loading) "刷新中" else "刷新", 10.sp, if (f) Palette.Bg else Palette.T2, if (f) FontWeight.SemiBold else FontWeight.Medium)
                 }
             }
             Spacer(Modifier.weight(1f))
@@ -268,6 +298,7 @@ fun FindScreen(mem: FocusMemory, embedded: Boolean = false) {
             titles, mem, grid, top = if (embedded) 42.dp else 112.dp, embedded = embedded,
             emptyText = if (page.loading) "" else page.error ?: "没有符合条件的片子，按「筛选」或「重置」放宽条件试试",
             onMore = ::more,
+            onRetry = if (page.error != null && titles.isEmpty()) ::refresh else null,
             upFromFirstRowReq = if (lastHeaderOnFilter) filterBtnReq else kindReqs[kind.coerceIn(kindReqs.indices)],
         )
         if (filterOpen) {
@@ -313,6 +344,30 @@ internal data class FindFilter(val kind: Int, val list: Int, val genre: Int, val
         return if (parts.isEmpty()) "筛选 · ${LISTS[0].first}" else "筛选 · ${parts.joinToString(" · ")}"
     }
 
+    /** 强制刷新当前筛选页：绕过豆瓣缓存并拉取最新第一页，失败时保留已有结果不刷空 */
+    fun refresh(page: FindPage, scope: CoroutineScope) {
+        if (page.loading) return
+        val (type, kindTag) = kindQuery(KINDS[kind])
+        val tags = listOfNotNull(kindTag, GENRES[genre].takeIf { genre > 0 }, REGIONS[region].takeIf { region > 0 }, YEARS[year].takeIf { year > 0 })
+        page.loading = true
+        page.error = null
+        scope.launch {
+            try {
+                val got = Catalog.browse(type, tags, LISTS[list].second, 0, 60, SCORES[score].second, force = true)
+                val fresh = got.map { it.id }.distinct()
+                if (fresh.isNotEmpty() || page.ids.isEmpty()) {
+                    page.ids.clear()
+                    page.ids.addAll(fresh)
+                    page.end = got.size < 60 || fresh.isEmpty()
+                }
+                page.loadedAt = System.currentTimeMillis()
+                page.error = null
+            } catch (e: Throwable) {
+                page.error = "豆瓣连不上：${e.message}"
+            } finally { page.loading = false }
+        }
+    }
+
     /** 拉下一页到 [page]（60 部一页） */
     fun more(page: FindPage, scope: CoroutineScope) {
         if (page.loading || page.end) return
@@ -324,6 +379,7 @@ internal data class FindFilter(val kind: Int, val list: Int, val genre: Int, val
                 val got = Catalog.browse(type, tags, LISTS[list].second, page.ids.size, 60, SCORES[score].second)
                 val fresh = got.map { it.id }.filter { it !in page.ids }
                 page.ids.addAll(fresh)
+                if (page.ids.isNotEmpty() && page.loadedAt == 0L) page.loadedAt = System.currentTimeMillis()
                 if (got.size < 60 || fresh.isEmpty()) page.end = true
                 page.error = null
             } catch (e: Throwable) {
@@ -339,6 +395,14 @@ internal class FindPage {
     var loading by mutableStateOf(false)
     var end by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
+    var loadedAt by mutableLongStateOf(0L)
+
+    /** 近期热门 / 新上线超过 30 分钟视为过期；高分 / 综合超过 2 小时视为过期 */
+    fun isStale(sort: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (loadedAt <= 0L) return false
+        val ttl = if (sort == "U" || sort == "R") 30 * 60_000L else 2 * 3600_000L
+        return nowMs - loadedAt > ttl
+    }
 }
 
 internal object FindPages {
@@ -453,7 +517,7 @@ private fun FindFilterDialog(
 /** 汇总筛选面板中的单个维度行：左侧固定维度标题 + 右侧单行可横向滚动选项（focusGroup 自动落当前已选项） */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun FilterDimensionRow(
+internal fun FilterDimensionRow(
     label: String,
     options: List<String>,
     selected: Int,
@@ -473,7 +537,7 @@ private fun FilterDimensionRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        T(label, 11.sp, Palette.T3, FontWeight.SemiBold, modifier = Modifier.width(38.dp))
+        T(label, 11.sp, Palette.T3, FontWeight.SemiBold, lines = 1, modifier = Modifier.widthIn(min = 42.dp, max = 76.dp))
         EdgeScroll(24.dp) {
             LazyRow(
                 state = state,
@@ -543,6 +607,7 @@ private fun PosterGridWithInfo(
     top: androidx.compose.ui.unit.Dp,
     emptyText: String,
     onMore: (() -> Unit)? = null,
+    onRetry: (() -> Unit)? = null,
     embedded: Boolean = false,
     removeOnWishToggle: Boolean = false,
     upFromFirstRowReq: FocusRequester? = null,
@@ -594,7 +659,18 @@ private fun PosterGridWithInfo(
 
     Box(Modifier.fillMaxSize().padding(top = top)) {
         if (titles.isEmpty()) {
-            T(emptyText, 12.sp, Palette.T3, modifier = Modifier.padding(start = if (embedded) 6.dp else Dimens.SafeH, top = 40.dp))
+            Column(
+                Modifier.padding(start = if (embedded) 6.dp else Dimens.SafeH, top = 40.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                T(emptyText, 12.sp, Palette.T3)
+                if (onRetry != null) {
+                    PillButton(onClick = onRetry, height = 32.dp, primary = true) { fg ->
+                        Icon(Icons.Filled.Refresh, null, Modifier.size(13.dp), tint = fg)
+                        T("重新加载", 11.sp, fg, FontWeight.SemiBold)
+                    }
+                }
+            }
         } else {
             val cols = dev.personal.tv.data.Prefs.cols(6)
             TopAlignScroll(8.dp) {

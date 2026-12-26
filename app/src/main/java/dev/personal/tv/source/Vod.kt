@@ -1,12 +1,31 @@
 package dev.personal.tv.source
 
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.stream.JsonReader
+import okio.ByteString.Companion.encodeUtf8
 import java.io.StringReader
 
-/** CMS 接口和插件返回的是同一种 JSON：{"class":[...], "list":[{vod_id, vod_name, ...}]} */
+/** CMS 接口和插件返回的是同一种 JSON：{"class":[...], "filters":{...}, "list":[{vod_id, vod_name, ...}]} */
 data class VodClass(val id: String, val name: String)
+
+/** 单个筛选选项：name = 界面显示名（如「大陆」「2025」「按评分」），value = 传给站点的实际值（空串常代表「全部」） */
+data class VodFilterOption(val name: String, val value: String)
+
+/** 一个筛选维度（如「地区」「类型」「年份」「语言」「排序」） */
+data class VodFilter(
+    val key: String,
+    val name: String,
+    val values: List<VodFilterOption>,
+    /** 站点可选声明的初始值（init）；为空时默认按第一项 */
+    val init: String? = null,
+) {
+    /** 当前维度的默认选中下标（命中 init 用 init，否则第 0 项） */
+    val defaultIndex: Int
+        get() = init?.let { iv -> values.indexOfFirst { it.value == iv }.takeIf { it >= 0 } } ?: 0
+}
 
 data class Episode(val name: String, val url: String)
 
@@ -35,8 +54,13 @@ data class Vod(
     val folder get() = tag == "folder"
 }
 
-/** [ratio]：整页海报的宽高比（插件给的 style），null = 默认竖版 2:3 */
-data class VodPage(val classes: List<VodClass>, val list: List<Vod>, val ratio: Float? = null)
+/** [ratio]：整页海报的宽高比（插件给的 style），null = 默认竖版 2:3；[filters]：各分类 type_id 对应的筛选维度表 */
+data class VodPage(
+    val classes: List<VodClass>,
+    val list: List<Vod>,
+    val ratio: Float? = null,
+    val filters: Map<String, List<VodFilter>> = emptyMap(),
+)
 
 /** 播放解析结果。parse = true 表示 url 还是网页，需要再嗅探/解析 */
 data class PlayInfo(val url: String, val headers: Map<String, String>, val parse: Boolean, val jx: Boolean,
@@ -56,7 +80,113 @@ object VodJson {
         val classes = o.arr("class").mapNotNull { it.obj() }.map {
             VodClass(it.str("type_id").orEmpty(), it.str("type_name").orEmpty())
         }
-        return VodPage(classes, o.arr("list").mapNotNull { it.obj() }.map(::vod), style(o))
+        return VodPage(classes, o.arr("list").mapNotNull { it.obj() }.map(::vod), style(o), parseFilters(o))
+    }
+
+    /**
+     * 解析 TVBox 标准 filters 结构：{"<type_id>": [{"key":"area","name":"地区","value":[{"n":"全部","v":""}, ...]}]}。
+     * 兼容常见片源差异：
+     * - filters 为转义 JSON 字符串；
+     * - 某分类下为单个对象而非数组；
+     * - 选项字段用 n/v、name/value 或 title/value，v 为数字或缺失；
+     * - 过滤空选项与无意义的单空项维度，并按 v 去重保序。
+     */
+    internal fun parseFilters(o: JsonObject): Map<String, List<VodFilter>> {
+        val raw = o.get("filters") ?: return emptyMap()
+        val fObj = when {
+            raw.isJsonObject -> raw.asJsonObject
+            raw.isJsonPrimitive && raw.asJsonPrimitive.isString -> root(raw.asString)
+            else -> null
+        } ?: return emptyMap()
+        val out = LinkedHashMap<String, List<VodFilter>>()
+        for ((rawTid, elem) in fObj.entrySet()) {
+            val tid = rawTid.trim()
+            if (tid.isEmpty()) continue
+            val groupElems: List<JsonElement> = when {
+                elem.isJsonArray -> elem.asJsonArray.toList()
+                elem.isJsonObject -> listOf(elem)
+                else -> emptyList()
+            }
+            val parsed = groupElems.mapNotNull { parseFilterGroup(it.obj()) }
+            if (parsed.isNotEmpty()) out[tid] = parsed
+        }
+        return out
+    }
+
+    private fun parseFilterGroup(fo: JsonObject?): VodFilter? {
+        fo ?: return null
+        val key = (fo.str("key") ?: fo.str("k"))?.trim().orEmpty()
+        if (key.isEmpty()) return null
+        val name = (fo.str("name") ?: fo.str("n") ?: key).trim().ifEmpty { key }
+        val init = fo.str("init")?.takeIf { it.isNotEmpty() }
+        val arr = (fo.get("value") ?: fo.get("values") ?: fo.get("options"))
+            ?.takeIf { it.isJsonArray }?.asJsonArray ?: JsonArray()
+        val seenVals = HashSet<String>()
+        val opts = ArrayList<VodFilterOption>()
+        for (item in arr) {
+            val vo = item.obj() ?: continue
+            val optName = (vo.str("n") ?: vo.str("name") ?: vo.str("title"))?.trim().orEmpty()
+            if (optName.isEmpty()) continue
+            val optVal = vo.str("v") ?: vo.str("value") ?: ""
+            if (seenVals.add(optVal)) opts += VodFilterOption(optName, optVal)
+        }
+        if (opts.size < 2 && !(opts.size == 1 && opts[0].value.isNotEmpty())) return null
+        return VodFilter(key = key, name = name, values = opts, init = init)
+    }
+
+    /** 将筛选 map 编码为规范 JSON（按键排序、忽略空值），用于 :spider 进程 IPC 透传与 CMS ext 编码 */
+    internal fun encodeExtend(extend: Map<String, String>): String {
+        val obj = JsonObject()
+        extend.entries
+            .filter { (k, v) -> k.isNotBlank() && v.isNotEmpty() }
+            .sortedBy { it.key }
+            .forEach { (k, v) -> obj.addProperty(k, v) }
+        return obj.toString()
+    }
+
+    /** 将 IPC 传入的筛选 JSON 还原为 CatVod Spider 所需的 HashMap<String, String> */
+    internal fun decodeExtend(raw: String?): HashMap<String, String> {
+        val out = HashMap<String, String>()
+        if (raw.isNullOrBlank()) return out
+        val obj = root(raw) ?: return out
+        for ((k, v) in obj.entrySet()) {
+            if (k.isNotBlank() && v.isJsonPrimitive) {
+                val sv = v.asString
+                if (sv.isNotEmpty()) out[k] = sv
+            }
+        }
+        return out
+    }
+
+    /**
+     * 构造 CMS JSON / XML 分类请求的 query 参数：
+     * - 无筛选时与原协议完全一致（ac, t, pg）；
+     * - 有筛选时透传各筛选键（area/year/class/lang/by 等，不覆盖 ac/pg；若筛选键为 t 且非空则允许细分分类），
+     *   并附加标准 TVBox Base64 JSON 形式的 ext 参数（若筛选中未自带 ext）。
+     */
+    internal fun cmsFilterParams(
+        tid: String,
+        page: Int,
+        extend: Map<String, String>,
+        ac: String = "detail",
+    ): List<Pair<String, String>> {
+        val params = LinkedHashMap<String, String>()
+        params["ac"] = ac
+        params["t"] = tid
+        params["pg"] = "$page"
+        val clean = extend.entries
+            .filter { (k, v) -> k.isNotBlank() && v.isNotEmpty() && k != "ac" && k != "pg" }
+            .sortedBy { it.key }
+            .associate { it.key to it.value }
+        if (clean.isNotEmpty()) {
+            for ((k, v) in clean) {
+                params[k] = v
+            }
+            if (!clean.containsKey("ext")) {
+                params["ext"] = encodeExtend(clean).encodeUtf8().base64()
+            }
+        }
+        return params.entries.map { it.key to it.value }
     }
 
     /**

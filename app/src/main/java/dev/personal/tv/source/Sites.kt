@@ -7,7 +7,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 /** 一个站点能做的事。全部是阻塞调用，调用方放在 IO 线程 */
 interface SiteApi {
     fun home(): VodPage
-    fun category(tid: String, page: Int): VodPage
+    fun category(tid: String, page: Int, extend: Map<String, String> = emptyMap()): VodPage
     fun search(wd: String): List<Vod>
     fun detail(id: String): Vod?
     fun play(flag: String, id: String): PlayInfo
@@ -39,9 +39,10 @@ class CmsSite(private val cfg: SiteCfg) : SiteApi {
     override fun home(): VodPage {
         val p = VodJson.page(call("ac" to "list"))
         val list = runCatching { VodJson.page(call("ac" to "detail", "pg" to "1")).list }.getOrDefault(emptyList())
-        return VodPage(p.classes, list.ifEmpty { p.list }, p.ratio)
+        return VodPage(p.classes, list.ifEmpty { p.list }, p.ratio, p.filters)
     }
-    override fun category(tid: String, page: Int) = VodJson.page(call("ac" to "detail", "t" to tid, "pg" to "$page"))
+    override fun category(tid: String, page: Int, extend: Map<String, String>): VodPage =
+        VodJson.page(call(*VodJson.cmsFilterParams(tid, page, extend, ac = "detail").toTypedArray()))
     override fun search(wd: String) = VodJson.page(call("ac" to "detail", "wd" to wd)).list.map { it.directFirst() }
     override fun detail(id: String) = VodJson.page(call("ac" to "detail", "ids" to id)).list.firstOrNull()?.directFirst()
 
@@ -68,9 +69,10 @@ class CmsXmlSite(private val cfg: SiteCfg) : SiteApi {
     override fun home(): VodPage {
         val p = call("ac" to "list")
         val list = runCatching { call("ac" to "videolist", "pg" to "1").list }.getOrDefault(emptyList())
-        return VodPage(p.classes, list.ifEmpty { p.list }, p.ratio)
+        return VodPage(p.classes, list.ifEmpty { p.list }, p.ratio, p.filters)
     }
-    override fun category(tid: String, page: Int) = call("ac" to "videolist", "t" to tid, "pg" to "$page")
+    override fun category(tid: String, page: Int, extend: Map<String, String>): VodPage =
+        call(*VodJson.cmsFilterParams(tid, page, extend, ac = "videolist").toTypedArray())
     override fun search(wd: String) = call("ac" to "videolist", "wd" to wd).list.map { it.directFirst() }
     override fun detail(id: String) = call("ac" to "videolist", "ids" to id).list.firstOrNull()?.directFirst()
     override fun play(flag: String, id: String) = json.play(flag, id)
@@ -153,9 +155,17 @@ class JarSite(private val jar: String, private val md5: String?, private val cfg
         val p = VodJson.page(call("home"))
         if (p.list.isNotEmpty()) return p
         val more = runCatching { VodJson.page(call("homeVideo")).list }.getOrDefault(emptyList())
-        return if (more.isEmpty()) p else VodPage(p.classes, more, p.ratio)
+        return if (more.isEmpty()) p else VodPage(p.classes, more, p.ratio, p.filters)
     }
-    override fun category(tid: String, page: Int) = VodJson.page(call("category", tid, "$page"))
+    override fun category(tid: String, page: Int, extend: Map<String, String>): VodPage {
+        val clean = extend.filter { (k, v) -> k.isNotBlank() && v.isNotEmpty() }
+        val raw = if (clean.isEmpty()) {
+            call("category", tid, "$page")
+        } else {
+            call("category", tid, "$page", VodJson.encodeExtend(clean))
+        }
+        return VodJson.page(raw)
+    }
     override fun search(wd: String): List<Vod> {
         // 有的插件（摸鱼儿）刚加载时异步做宿主验证，验证完之前每个站点只回一条「宿主验证未就绪，请稍候」：等一下再搜
         repeat(3) {

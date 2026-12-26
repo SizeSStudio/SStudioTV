@@ -75,7 +75,7 @@ fun PhoneHome(goTab: (PTab) -> Unit) {
     val grid = rememberLazyGridState()
     PullToRefreshBox(
         isRefreshing = Catalog.loading && hot.isNotEmpty(),
-        onRefresh = { scope.launch { Catalog.refreshHot() } },
+        onRefresh = { scope.launch { Catalog.refreshHot(force = true) } },
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyVerticalGrid(

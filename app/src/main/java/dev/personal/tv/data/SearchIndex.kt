@@ -105,13 +105,22 @@ object SearchIndex {
             }
             loaded = true
         }
-        // 低配老电视跳过 47 组全量网络重建（保留内置上万部种子 + 豆瓣在线搜索），避免后台长期占满闪存与 CPU
+        // 低配老电视跳过后台重建（保留内置上万部种子 + 豆瓣在线搜索），避免后台长期占满闪存与 CPU
         if (!refreshScheduled && !DeviceTier.lowEnd) {
             refreshScheduled = true
             appScope.launch {
                 delay(20_000)
                 val stale = System.currentTimeMillis() - builtAt > 7L * 24 * 3600_000
-                if (stale) { doneQueries.clear() }
+                if (stale) {
+                    if (doneQueries.isEmpty()) {
+                        doneQueries.clear()
+                    } else {
+                        // 已有全量种子/历史索引时，每周只增量刷新近两年与 2020 年代，避免 235 次全量请求把家庭宽带 IP 拉进豆瓣 403
+                        val topYear = maxOf(java.util.Calendar.getInstance().get(java.util.Calendar.YEAR), 2026)
+                        val hotTags = setOf(topYear.toString(), (topYear - 1).toString(), "2020年代")
+                        doneQueries.removeAll { q -> hotTags.any { it in q } }
+                    }
+                }
                 if (doneQueries.size < QUERIES.size) build()
             }
         }
@@ -123,11 +132,21 @@ object SearchIndex {
         val todo = QUERIES.filter { "${it.first}:${it.second}" !in doneQueries }
         Log.i(TAG, "build ${todo.size} groups, have ${byId.size}")
         todo.forEachIndexed { i, (type, tags) ->
+            if (Douban.isBackgroundCoolingDown()) {
+                Log.i(TAG, "build paused: douban background cooldown")
+                save()
+                withContext(Dispatchers.Main) { progress = null }
+                return
+            }
             withContext(Dispatchers.Main) { progress = "${QUERIES.size - todo.size + i}/${QUERIES.size}" }
             var ok = true
             for (start in 0 until 500 step 100) {
+                if (Douban.isBackgroundCoolingDown()) {
+                    ok = false
+                    break
+                }
                 val page = try {
-                    Douban.recommend(type, tags.split(','), "T", start, 100, cache = false)
+                    Douban.recommend(type, tags.split(','), "T", start, 100, cache = false, background = true)
                 } catch (e: Throwable) {
                     Log.w(TAG, "$tags @$start: ${e.message}")
                     ok = false
@@ -135,7 +154,7 @@ object SearchIndex {
                 }
                 page.forEach { t -> byId[t.id] = entry(t) }
                 if (page.size < 100) break
-                delay(400) // 别把豆瓣拉烦了
+                delay(1200) // 放慢节奏，避免后台建索引触发豆瓣限流
             }
             if (ok) doneQueries += "$type:$tags"
             entries = byId.values.toList()

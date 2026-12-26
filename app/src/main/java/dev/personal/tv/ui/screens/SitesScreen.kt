@@ -1,42 +1,45 @@
 package dev.personal.tv.ui.screens
 
-import androidx.compose.foundation.layout.heightIn
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,13 +47,27 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.tv.material3.Icon
 import dev.personal.tv.data.Catalog
 import dev.personal.tv.data.Prefs
 import dev.personal.tv.data.Title
@@ -59,20 +76,24 @@ import dev.personal.tv.source.Sites
 import dev.personal.tv.source.SourceSearch
 import dev.personal.tv.source.Sources
 import dev.personal.tv.source.VodClass
+import dev.personal.tv.source.VodFilter
 import dev.personal.tv.ui.LocalNav
 import dev.personal.tv.ui.components.Chip
 import dev.personal.tv.ui.components.FocusMemory
 import dev.personal.tv.ui.components.Focusable
+import dev.personal.tv.ui.components.GlassTone
+import dev.personal.tv.ui.components.Hint
+import dev.personal.tv.ui.components.PillButton
 import dev.personal.tv.ui.components.PosterCell
 import dev.personal.tv.ui.components.T
 import dev.personal.tv.ui.components.TopAlignScroll
 import dev.personal.tv.ui.components.focusBubbleSurface
+import dev.personal.tv.ui.components.glassSurface
 import dev.personal.tv.ui.components.remembered
 import dev.personal.tv.ui.theme.Dimens
 import dev.personal.tv.ui.theme.Palette
-import android.content.Context
+import dev.personal.tv.ui.theme.TvScale
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -83,10 +104,11 @@ internal const val HOME = "\u0000home"
 /** 左栏第一项「豆瓣找片」 */
 private const val DOUBAN = "\u0000douban"
 
-/** 一个站点一个分类的列表，存在单例里：切走再回来不重拉 */
+/** 一个站点一个分类（含筛选条件组合）的列表，存在单例里：切走再回来不重拉，不同筛选条件严格分桶无串页 */
 internal class SitePage {
     val items = mutableStateListOf<Title>()
     var classes by mutableStateOf<List<VodClass>?>(null)
+    var filters by mutableStateOf<Map<String, List<VodFilter>>>(emptyMap())
     var page = 0
     var loading by mutableStateOf(false)
     var end by mutableStateOf(false)
@@ -99,6 +121,75 @@ internal class SitePage {
     val actions = HashMap<String, String>()
 }
 
+/** 片源站点分类筛选的纯逻辑工具（TV 与手机端共用，独立可测） */
+internal object SiteFilterLogic {
+    fun selectedIndex(filter: VodFilter, selected: Map<String, String>): Int {
+        val chosen = selected[filter.key]
+        if (chosen != null) {
+            val idx = filter.values.indexOfFirst { it.value == chosen }
+            if (idx >= 0) return idx
+        }
+        return filter.defaultIndex.coerceIn(filter.values.indices)
+    }
+
+    fun select(filters: List<VodFilter>, selected: Map<String, String>, key: String, index: Int): Map<String, String> {
+        val f = filters.firstOrNull { it.key == key } ?: return selected
+        val opt = f.values.getOrNull(index) ?: return selected
+        val defOpt = f.values.getOrNull(f.defaultIndex)
+        val next = LinkedHashMap(selected)
+        if (opt.value == defOpt?.value || opt.value.isEmpty()) {
+            next.remove(key)
+        } else {
+            next[key] = opt.value
+        }
+        return next
+    }
+
+    fun effectiveExtend(filters: List<VodFilter>, selected: Map<String, String>): Map<String, String> {
+        if (selected.isEmpty() || filters.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for (f in filters) {
+            val v = selected[f.key] ?: continue
+            if (v.isNotEmpty() && f.values.any { it.value == v }) out[f.key] = v
+        }
+        return out
+    }
+
+    fun cacheSuffix(extend: Map<String, String>): String {
+        if (extend.isEmpty()) return ""
+        return "|e:" + extend.entries.sortedBy { it.key }.joinToString("&") { "${it.key}=${it.value}" }
+    }
+
+    fun activeSummary(filters: List<VodFilter>, selected: Map<String, String>): List<String> =
+        filters.mapNotNull { f ->
+            val v = selected[f.key]?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val defVal = f.values.getOrNull(f.defaultIndex)?.value
+            if (v == defVal) return@mapNotNull null
+            f.values.firstOrNull { it.value == v }?.name
+        }
+
+    fun buttonLabel(filters: List<VodFilter>, selected: Map<String, String>): String {
+        val active = activeSummary(filters, selected)
+        if (active.isNotEmpty()) return "筛选 · ${active.joinToString(" · ")}"
+        val dims = filters.map { it.name }.filter { it.isNotBlank() }.take(3)
+        return if (dims.isEmpty()) "筛选" else "筛选 · ${dims.joinToString(" / ")}"
+    }
+}
+
+/** 按 (cfgUrl|siteKey|cls) 记住各分类已选筛选，切详情回来和跨端共享不丢失 */
+internal object SiteFilterStore {
+    private val map = mutableStateMapOf<String, Map<String, String>>()
+    fun get(key: String): Map<String, String> = map[key].orEmpty()
+    fun set(key: String, value: Map<String, String>) {
+        if (value.isEmpty()) {
+            map.remove(key)
+        } else {
+            if (map.size >= 40 && key !in map) map.remove(map.keys.first())
+            map[key] = value
+        }
+    }
+}
+
 /** 点了站点里的设置项（网盘登录、清 Cookie…）：开插件进程里的设置页去调 action，插件弹的对话框才有地方挂 */
 internal suspend fun openAction(ctx: Context, s: SiteCfg, action: String, cls: String?) {
     val cfg = runCatching { Sources.config() }.getOrNull() ?: return
@@ -109,37 +200,54 @@ internal suspend fun openAction(ctx: Context, s: SiteCfg, action: String, cls: S
 internal object SitePages {
     private val pages = LinkedHashMap<String, SitePage>()
     fun get(key: String): SitePage = pages.getOrPut(key) {
-        if (pages.size > 40) pages.remove(pages.keys.first())
+        if (pages.size > 60) pages.remove(pages.keys.first())
         SitePage()
     }
 }
 
 /**
- * 拉站点 [s] 的 [c] 这一栏（[HOME] 是首页，文件夹也当一栏）下一页到这一页里。首页只有一页，分类表也从首页拿。
+ * 拉站点 [s] 的 [c] 这一栏（[HOME] 是首页，文件夹也当一栏）下一页到这一页里。首页只有一页，分类表与 filters 也从首页拿。
+ * [extend]：当前分类选中的筛选条件 map，按 TVBox 协议透传。
  * [onEmptyHome]：首页没有列表、只给了分类，参数是第一个分类的 id。电视和手机的站点浏览共用。
  */
-internal fun SitePage.load(ctx: Context, scope: CoroutineScope, s: SiteCfg, c: String, onEmptyHome: (String) -> Unit = {}) {
+internal fun SitePage.load(
+    ctx: Context,
+    scope: CoroutineScope,
+    s: SiteCfg,
+    c: String,
+    extend: Map<String, String> = emptyMap(),
+    onEmptyHome: (String) -> Unit = {},
+) {
     val p = this
     if (p.loading || p.end) return
     p.loading = true
+    p.error = null
     scope.launch {
         try {
             val cfg = Sources.config()
             // 插件的阻塞调用取消不了：超时就不等了
             val job = dev.personal.tv.source.bgIoScope.async {
                 val api = Sites.get(ctx.applicationContext, cfg, s)
-                if (c == HOME) api.home() else api.category(c, p.page + 1)
+                if (c == HOME) api.home() else api.category(c, p.page + 1, extend)
             }
             val got = try {
                 withTimeoutOrNull(25_000) { job.await() } ?: error("站点 25 秒没回应")
             } finally {
                 job.cancel()
             }
-            if (c == HOME) p.classes = got.classes
+            if (c == HOME) {
+                p.classes = got.classes
+                p.filters = got.filters
+            } else if (got.filters.isNotEmpty()) {
+                p.filters = p.filters + got.filters
+            }
             if (p.ratio == null) p.ratio = got.ratio ?: got.list.firstNotNullOfOrNull { it.ratio }
             val have = p.items.map { it.id }.toHashSet()
             val fresh = got.list.filter { it.id.isNotBlank() && it.name.isNotBlank() }.mapNotNull { v ->
-                SourceSearch.siteTitle(s, v).takeIf { have.add(it.id) }?.also { if (v.folder) p.folders[it.id] = v.id; if (v.action.isNotEmpty()) p.actions[it.id] = v.action }
+                SourceSearch.siteTitle(s, v).takeIf { have.add(it.id) }?.also {
+                    if (v.folder) p.folders[it.id] = v.id
+                    if (v.action.isNotEmpty()) p.actions[it.id] = v.action
+                }
             }
             p.items.addAll(fresh)
             p.page++
@@ -154,12 +262,28 @@ internal fun SitePage.load(ctx: Context, scope: CoroutineScope, s: SiteCfg, c: S
     }
 }
 
+/** 失败页重试：清掉 end/error 后重新拉第一页 */
+internal fun SitePage.retry(
+    ctx: Context,
+    scope: CoroutineScope,
+    s: SiteCfg,
+    c: String,
+    extend: Map<String, String> = emptyMap(),
+    onEmptyHome: (String) -> Unit = {},
+) {
+    if (loading) return
+    error = null
+    end = false
+    if (c == HOME) classes = null
+    load(ctx, scope, s, c, extend, onEmptyHome)
+}
+
 /** 站点浏览里列出来的站点：插件、CMS 能用的，设置里「不用」的和配置页、推送这类工具站不列 */
 internal fun browsable(s: SiteCfg) = s.kind.supported && s.key !in Prefs.blocked && s.notVideo != "工具"
 
 /**
  * 找片：左栏第一项是「豆瓣找片」（[FindScreen]，按豆瓣榜单和筛选找），下面是当前片源的各个站点——
- * 像影视仓那样直接逛每个站点自己的首页和分类。短剧、B站、动漫、网盘分享这类按豆瓣片名配不上的内容在站点里看；
+ * 像影视仓那样直接逛每个站点自己的首页、分类和内置筛选（filters）。短剧、B站、动漫、网盘分享这类按豆瓣片名配不上的内容在站点里看；
  * 点开以后线路用这个站点自己的分集（见 [dev.personal.tv.source.Lines]），不按片名去别的站配。
  * 站点给的文件夹（vod_tag=folder，B站个人中心、媒体库目录）点开是下一层列表，返回键回上一层。
  */
@@ -191,27 +315,43 @@ fun SitesScreen(mem: FocusMemory) {
     BackHandler(enabled = trail.isNotEmpty()) { popFolder() }
 
     val cfgUrl = Sources.url.orEmpty()
-    val page = remember(cfgUrl, site?.key, cls, folder) { SitePages.get("$cfgUrl|${site?.key}|$cls" + (folder?.let { "|f:$it" } ?: "")) }
     val head = remember(cfgUrl, site?.key) { SitePages.get("$cfgUrl|${site?.key}|$HOME") }
+    val basePage = remember(cfgUrl, site?.key, cls, folder) {
+        SitePages.get("$cfgUrl|${site?.key}|$cls" + (folder?.let { "|f:$it" } ?: ""))
+    }
+    val activeFilters: List<VodFilter> = if (site != null && cls != HOME && folder == null) {
+        (head.filters[cls] ?: basePage.filters[cls]).orEmpty()
+    } else emptyList()
+    val filterStoreKey = "$cfgUrl|${site?.key}|$cls"
+    val selectedFilters = if (activeFilters.isNotEmpty()) SiteFilterStore.get(filterStoreKey) else emptyMap()
+    val effectiveExtend = SiteFilterLogic.effectiveExtend(activeFilters, selectedFilters)
+    val extendSuffix = SiteFilterLogic.cacheSuffix(effectiveExtend)
+    val page = remember(cfgUrl, site?.key, cls, folder, extendSuffix) {
+        SitePages.get("$cfgUrl|${site?.key}|$cls" + (folder?.let { "|f:$it" } ?: "") + extendSuffix)
+    }
     val scope = rememberCoroutineScope()
 
     /** 拉 [c] 这一栏的下一页到 [p]。首页没列表（不少插件只给分类）：直接进第一个分类 */
-    fun load(p: SitePage, c: String) {
+    fun load(p: SitePage, c: String, ext: Map<String, String> = emptyMap()) {
         val s = site ?: return
-        p.load(ctx, scope, s, c) { first -> if (cls == HOME && site?.key == s.key && trailS.isEmpty()) cls = first }
+        p.load(ctx, scope, s, c, ext) { first -> if (cls == HOME && site?.key == s.key && trailS.isEmpty()) cls = first }
     }
-    // 分类表在首页的结果里：先拉首页，再拉选中的分类
+    // 分类表和 filters 在首页的结果里：先拉首页，再拉选中的分类（带筛选条件）
     LaunchedEffect(head) { if (site != null && head.classes == null) load(head, HOME) }
-    LaunchedEffect(page) { if (site != null && page !== head && page.items.isEmpty() && !page.end) load(page, folder ?: cls) }
+    LaunchedEffect(page) {
+        if (site != null && page !== head && page.items.isEmpty() && !page.end) {
+            load(page, folder ?: cls, if (folder == null) effectiveExtend else emptyMap())
+        }
+    }
 
     val grid = rememberLazyGridState()
     var lastKey by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(site?.key, cls, folder) {
-        val k = "${site?.key}|$cls|$folder"
+    LaunchedEffect(site?.key, cls, folder, extendSuffix) {
+        val k = "${site?.key}|$cls|$folder|$extendSuffix"
         if (k != lastKey) { if (lastKey.isNotEmpty()) runCatching { grid.scrollToItem(0) }; lastKey = k }
     }
     val size by rememberUpdatedState(page.items.size)
-    val moreNow by rememberUpdatedState({ load(page, folder ?: cls) })
+    val moreNow by rememberUpdatedState({ load(page, folder ?: cls, if (folder == null) effectiveExtend else emptyMap()) })
     LaunchedEffect(grid) {
         snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.collect { last ->
             if (size > 0 && last >= size - 10) moreNow()
@@ -257,29 +397,129 @@ fun SitesScreen(mem: FocusMemory) {
                 }
             }
         }
-        // ---------------- 右：分类 + 海报 ----------------
+        // ---------------- 右：分类 + 片源筛选 + 海报 ----------------
         Column(Modifier.weight(1f).fillMaxHeight()) {
             if (site == null) FindScreen(mem, embedded = true)
             else {
-                // 第一排海报按上：系统的方向查找会越过分类这一排直接跳到标签栏，这里自己指过去
-                // 从左侧边栏靠下站点按右进入海报网格时：显式锚定第 1 张海报，避免跳过第一排落到第 2/3 排
                 val clsReq = remember { FocusRequester() }
+                val filterBtnReq = remember { FocusRequester() }
                 val backReq = remember { FocusRequester() }
                 val firstPosterReq = remember { FocusRequester() }
-                var firstPosterAttached by remember(site.key, cls, folder) { mutableStateOf(false) }
+                var clsAttached by remember(site.key, cls) { mutableStateOf(false) }
+                var firstPosterAttached by remember(site.key, cls, folder, extendSuffix) { mutableStateOf(false) }
                 var posterIdx by remember { mutableStateOf(-1) }
+                var filterOpen by remember(site.key, cls) { mutableStateOf(false) }
+                var wasFilterOpen by remember(site.key, cls) { mutableStateOf(false) }
+                LaunchedEffect(filterOpen) {
+                    if (!filterOpen && wasFilterOpen) {
+                        withFrameNanos { }
+                        delay(30)
+                        runCatching { filterBtnReq.requestFocus() }
+                    }
+                    wasFilterOpen = filterOpen
+                }
+
                 val classes = head.classes.orEmpty()
+                val clsName = classes.firstOrNull { it.id == cls }?.name.orEmpty()
+                val hasActiveFilters = effectiveExtend.isNotEmpty()
                 LazyRow(
-                    Modifier.fillMaxWidth().heightIn(min = 32.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 32.dp)
+                        .focusProperties { enter = { if (clsAttached) clsReq else FocusRequester.Default } }
+                        .focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     contentPadding = PaddingValues(horizontal = 4.dp),
                 ) {
                     item(key = HOME) {
-                        Chip("首页", cls == HOME, { cls = HOME }, Modifier.remembered(mem, "cls:$HOME").then(if (cls == HOME) Modifier.focusRequester(clsReq) else Modifier), size = 11.5.sp, height = 28.dp, corner = 8.dp, underline = true)
+                        if (cls == HOME) {
+                            DisposableEffect(site.key, cls) { clsAttached = true; onDispose { clsAttached = false } }
+                        }
+                        Chip(
+                            "首页", cls == HOME, { cls = HOME },
+                            Modifier.remembered(mem, "cls:$HOME").then(if (cls == HOME) Modifier.focusRequester(clsReq) else Modifier),
+                            size = 11.5.sp, height = 28.dp, corner = 8.dp, underline = true,
+                        )
                     }
                     itemsIndexed(classes, key = { i, c -> "c:$i:${c.id}" }) { _, c ->
-                        Chip(c.name, cls == c.id, { cls = c.id }, Modifier.remembered(mem, "cls:${c.id}").then(if (cls == c.id) Modifier.focusRequester(clsReq) else Modifier), size = 11.5.sp, height = 28.dp, corner = 8.dp, underline = true)
+                        val isSel = cls == c.id
+                        if (isSel) {
+                            DisposableEffect(site.key, cls) { clsAttached = true; onDispose { clsAttached = false } }
+                        }
+                        Chip(
+                            c.name, isSel, { cls = c.id },
+                            Modifier.remembered(mem, "cls:${c.id}").then(if (isSel) Modifier.focusRequester(clsReq) else Modifier),
+                            size = 11.5.sp, height = 28.dp, corner = 8.dp, underline = true,
+                        )
+                    }
+                }
+                // 片源分类内置筛选栏：当前分类无 filters 或处于文件夹内时完全隐藏不占位
+                if (activeFilters.isNotEmpty() && folder == null) {
+                    val countText = when {
+                        page.error != null && page.items.isEmpty() -> "加载失败"
+                        page.loading && page.items.isEmpty() -> "加载中…"
+                        else -> "${page.items.size}${if (page.end) "" else "+"} 部"
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 4.dp, top = 5.dp, bottom = 2.dp).heightIn(min = 28.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Focusable(
+                            onClick = { filterOpen = true },
+                            modifier = Modifier.focusRequester(filterBtnReq).remembered(mem, "sfilter:${site.key}:$cls"),
+                            corner = 8.dp, scale = 1.04f, ring = false,
+                        ) { focused ->
+                            val f = focused && !filterOpen
+                            val fg = when {
+                                f -> Palette.Bg
+                                hasActiveFilters -> Palette.T1
+                                else -> Palette.T1.copy(alpha = 0.86f)
+                            }
+                            val bg = when {
+                                f -> Modifier.focusBubbleSurface(8.dp)
+                                hasActiveFilters || filterOpen -> Modifier.background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
+                                else -> Modifier.background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
+                            }
+                            Row(
+                                Modifier.heightIn(min = 26.dp).then(bg).padding(horizontal = 10.dp, vertical = 3.5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                if (hasActiveFilters) {
+                                    Box(Modifier.size(5.dp).background(if (f) Palette.Bg else Palette.AccentSoft, CircleShape))
+                                }
+                                T(
+                                    SiteFilterLogic.buttonLabel(activeFilters, selectedFilters),
+                                    10.sp, fg,
+                                    if (f || hasActiveFilters) FontWeight.SemiBold else FontWeight.Medium,
+                                    modifier = Modifier.widthIn(max = 360.dp),
+                                )
+                                Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(13.dp), tint = fg.copy(alpha = 0.78f))
+                            }
+                        }
+                        if (hasActiveFilters) {
+                            Focusable(
+                                onClick = {
+                                    SiteFilterStore.set(filterStoreKey, emptyMap())
+                                    runCatching { filterBtnReq.requestFocus() }
+                                },
+                                modifier = Modifier.remembered(mem, "sreset:${site.key}:$cls"),
+                                corner = 8.dp, scale = 1.04f, ring = false,
+                            ) { f ->
+                                Row(
+                                    Modifier.heightIn(min = 26.dp)
+                                        .then(if (f) Modifier.focusBubbleSurface(8.dp) else Modifier.background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(8.dp)))
+                                        .padding(horizontal = 8.dp, vertical = 3.5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(Icons.Filled.Close, null, Modifier.size(11.dp), tint = if (f) Palette.Bg else Palette.T2)
+                                    T("重置", 9.5.sp, if (f) Palette.Bg else Palette.T2, if (f) FontWeight.SemiBold else FontWeight.Medium)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        T(countText, 9.5.sp, Palette.T3)
                     }
                 }
                 if (trail.isNotEmpty()) Row(
@@ -292,11 +532,43 @@ fun SitesScreen(mem: FocusMemory) {
                 val status = when {
                     page.error != null && page.items.isEmpty() -> page.error!!
                     page.loading && page.items.isEmpty() -> "正在打开「${SourceSearch.siteLabel(site.name)}」…"
-                    page.items.isEmpty() && page.end -> if (cls == HOME && folder == null && classes.isNotEmpty()) "首页没有推荐，选一个分类看看" else "这一栏是空的"
+                    page.items.isEmpty() && page.end -> when {
+                        hasActiveFilters -> "当前筛选条件下没有片子，按「筛选」或「重置」换个条件试试"
+                        cls == HOME && folder == null && classes.isNotEmpty() -> "首页没有推荐，选一个分类看看"
+                        else -> "这一栏是空的"
+                    }
                     else -> ""
                 }
-                if (status.isNotEmpty()) T(status, 11.sp, if (page.error != null) Palette.Bad else Palette.T3, lines = 3, modifier = Modifier.padding(start = 6.dp, top = 24.dp))
-                else TopAlignScroll(8.dp) {
+                if (status.isNotEmpty()) {
+                    Column(
+                        Modifier.padding(start = 6.dp, top = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        T(status, 11.sp, if (page.error != null) Palette.Bad else Palette.T3, lines = 3)
+                        if (page.error != null) {
+                            PillButton(
+                                onClick = {
+                                    page.retry(ctx, scope, site, folder ?: cls, if (folder == null) effectiveExtend else emptyMap()) { first ->
+                                        if (cls == HOME && site.key == siteKey && trailS.isEmpty()) cls = first
+                                    }
+                                },
+                                height = 30.dp,
+                                primary = true,
+                            ) { fg ->
+                                Icon(Icons.Filled.Refresh, null, Modifier.size(12.dp), tint = fg)
+                                T("重新加载", 10.5.sp, fg, FontWeight.SemiBold)
+                            }
+                        } else if (hasActiveFilters && page.end) {
+                            PillButton(
+                                onClick = { SiteFilterStore.set(filterStoreKey, emptyMap()) },
+                                height = 30.dp,
+                            ) { fg ->
+                                Icon(Icons.Filled.Close, null, Modifier.size(12.dp), tint = fg)
+                                T("重置筛选", 10.5.sp, fg, FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                } else TopAlignScroll(8.dp) {
                     val ratio = page.ratio ?: (2f / 3f)
                     val base = Prefs.cols(6)
                     // 横版海报一排少放几张
@@ -311,7 +583,14 @@ fun SitesScreen(mem: FocusMemory) {
                             .focusGroup()
                             .onPreviewKeyEvent { e ->
                                 if (e.type != KeyEventType.KeyDown || e.key != Key.DirectionUp || posterIdx !in 0 until cols) false
-                                else runCatching { (if (trail.isNotEmpty()) backReq else clsReq).requestFocus() }.isSuccess
+                                else {
+                                    val upTarget = when {
+                                        trail.isNotEmpty() -> backReq
+                                        activeFilters.isNotEmpty() && folder == null -> filterBtnReq
+                                        else -> clsReq
+                                    }
+                                    runCatching { upTarget.requestFocus() }.isSuccess
+                                }
                             },
                         contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = Dimens.SafeV),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -319,7 +598,7 @@ fun SitesScreen(mem: FocusMemory) {
                     ) {
                         itemsIndexed(page.items, key = { i, it -> "$i:${it.id}" }) { i, t ->
                             if (i == 0) {
-                                DisposableEffect(site.key, cls, folder, t.id) {
+                                DisposableEffect(site.key, cls, folder, extendSuffix, t.id) {
                                     firstPosterAttached = true
                                     onDispose { firstPosterAttached = false }
                                 }
@@ -331,7 +610,7 @@ fun SitesScreen(mem: FocusMemory) {
                                 focusModifier = Modifier.then(if (i == 0) Modifier.focusRequester(firstPosterReq) else Modifier).remembered(mem, "p:${t.id}"),
                                 onFocus = { posterIdx = i },
                                 onClick = {
-                                    if (act != null) site?.let { st -> scope.launch { openAction(ctx, st, act, folder ?: cls.takeIf { it != HOME }) } }
+                                    if (act != null) scope.launch { openAction(ctx, site, act, folder ?: cls.takeIf { it != HOME }) }
                                     else if (dir != null) trailS = (trail + (dir to t.name.replace('\n', ' '))).joinToString("\n") { "${it.first}\u0001${it.second}" }
                                     else { Catalog.putSource(listOf(t)); nav.openDetail(t.id) }
                                 },
@@ -340,6 +619,129 @@ fun SitesScreen(mem: FocusMemory) {
                                 badge = if (dir != null) "文件夹" else if (act != null) "设置" else null,
                                 ratio = ratio,
                             )
+                        }
+                    }
+                }
+
+                if (filterOpen && activeFilters.isNotEmpty() && folder == null) {
+                    val countText = when {
+                        page.error != null && page.items.isEmpty() -> ""
+                        page.loading && page.items.isEmpty() -> ""
+                        else -> "${page.items.size}${if (page.end) "" else "+"} 部"
+                    }
+                    val statusText = when {
+                        page.error != null && page.items.isEmpty() -> page.error!!
+                        page.loading && page.items.isEmpty() -> "正在按筛选拉取…"
+                        else -> "当前 $countText"
+                    }
+                    SiteFilterDialog(
+                        title = listOf(SourceSearch.siteLabel(site.name), clsName).filter { it.isNotBlank() }.joinToString(" · "),
+                        filters = activeFilters,
+                        selected = selectedFilters,
+                        countText = countText,
+                        statusText = statusText,
+                        onSelect = { key, idx ->
+                            SiteFilterStore.set(filterStoreKey, SiteFilterLogic.select(activeFilters, selectedFilters, key, idx))
+                        },
+                        onReset = { SiteFilterStore.set(filterStoreKey, emptyMap()) },
+                        onClose = { filterOpen = false },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 片源站点内置筛选浮层：复用豆瓣找片同款居中影院玻璃面板与 [FilterDimensionRow]，
+ * 支持任意数量与名称的 TVBox filters 维度（地区 / 类型 / 年份 / 语言 / 排序等），
+ * ↑↓ 切维度、←→ 选条件、OK 即时生效、返回关闭并精准回焦至筛选按钮。
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun SiteFilterDialog(
+    title: String,
+    filters: List<VodFilter>,
+    selected: Map<String, String>,
+    countText: String,
+    statusText: String,
+    onSelect: (key: String, index: Int) -> Unit,
+    onReset: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val firstRowEntry = remember { FocusRequester() }
+    val scroll = rememberScrollState()
+    val summary = SiteFilterLogic.activeSummary(filters, selected)
+    val hasActive = summary.isNotEmpty()
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        TvScale {
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                delay(30)
+                runCatching { firstRowEntry.requestFocus() }
+            }
+            Box(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = Dimens.SafeH, vertical = 22.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    Modifier
+                        .width(790.dp)
+                        .heightIn(max = 620.dp)
+                        .shadow(28.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black.copy(alpha = 0.6f), spotColor = Color.Black.copy(alpha = 0.75f))
+                        .glassSurface(18.dp, GlassTone.PANEL)
+                        .padding(horizontal = 24.dp, vertical = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            T("筛选 · $title", 17.sp, weight = FontWeight.Bold)
+                            val sub = summary.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: "默认（全部）"
+                            T("$sub  ·  $statusText", 10.sp, Palette.T2, modifier = Modifier.padding(top = 2.dp))
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Hint("↑↓", "切维度", 9.5.sp)
+                            Hint("←→", "选条件", 9.5.sp)
+                            Hint("OK", "即时生效", 9.5.sp)
+                            Hint("返回", "完成", 9.5.sp)
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+                    Column(
+                        Modifier.weight(1f, fill = false).verticalScroll(scroll),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        filters.forEachIndexed { i, f ->
+                            FilterDimensionRow(
+                                label = f.name,
+                                options = f.values.map { it.name },
+                                selected = SiteFilterLogic.selectedIndex(f, selected),
+                                onSelect = { idx -> onSelect(f.key, idx) },
+                                entryReq = if (i == 0) firstRowEntry else null,
+                            )
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        PillButton(onClick = onClose, height = 34.dp, primary = true) { fg ->
+                            T(if (countText.isNotEmpty()) "查看结果 · $countText" else "查看结果", 12.sp, fg, FontWeight.SemiBold)
+                        }
+                        if (hasActive) {
+                            PillButton(
+                                onClick = {
+                                    onReset()
+                                    runCatching { firstRowEntry.requestFocus() }
+                                },
+                                height = 34.dp,
+                            ) { fg ->
+                                Icon(Icons.Filled.Close, null, Modifier.size(13.dp), tint = fg)
+                                T("恢复默认", 12.sp, fg, FontWeight.SemiBold)
+                            }
                         }
                     }
                 }

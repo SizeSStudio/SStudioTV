@@ -65,10 +65,13 @@ import dev.personal.tv.ui.screens.KINDS
 import dev.personal.tv.ui.screens.LISTS
 import dev.personal.tv.ui.screens.REGIONS
 import dev.personal.tv.ui.screens.SCORES
+import dev.personal.tv.ui.screens.SiteFilterLogic
+import dev.personal.tv.ui.screens.SiteFilterStore
 import dev.personal.tv.ui.screens.SitePages
 import dev.personal.tv.ui.screens.YEARS
 import dev.personal.tv.ui.screens.browsable
 import dev.personal.tv.ui.screens.load
+import dev.personal.tv.ui.screens.retry
 import dev.personal.tv.ui.theme.Palette
 
 /**
@@ -103,7 +106,12 @@ private fun DoubanFind() {
     val filter = FindFilter(kind, list, genre, region, year, score)
     val page = remember(filter.key) { FindPages.get(filter.key) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(filter.key) { if (page.ids.isEmpty()) filter.more(page, scope) }
+    LaunchedEffect(filter.key) {
+        when {
+            page.ids.isEmpty() -> filter.more(page, scope)
+            page.isStale(LISTS[list].second) -> filter.refresh(page, scope)
+        }
+    }
     val titles = page.ids.mapNotNull { Catalog.get(it) }.filter { it.id !in Store.hidden }
     val grid = rememberLazyGridState()
     var lastKey by rememberSaveable { mutableStateOf(filter.key) }
@@ -121,6 +129,7 @@ private fun DoubanFind() {
             Dropdown(REGIONS, region) { region = it }
             Dropdown(YEARS, year) { year = it }
             Dropdown(SCORES.map { it.first }, score) { score = it }
+            Pill(if (page.loading) "刷新中" else "刷新", false) { filter.refresh(page, scope) }
         }
         Tx(
             when {
@@ -130,7 +139,11 @@ private fun DoubanFind() {
             },
             11.5.sp, Palette.T3, modifier = Modifier.padding(horizontal = PC.Edge),
         )
-        if (titles.isEmpty() && !page.loading) Empty(page.error ?: "没有符合条件的片子", "放宽一下筛选试试")
+        if (titles.isEmpty() && !page.loading) Empty(
+            page.error ?: "没有符合条件的片子",
+            if (page.error != null) "点下方重试拉取最新片单" else "放宽一下筛选试试",
+            button = if (page.error != null) "重试" else null,
+        ) { filter.refresh(page, scope) }
         else PosterGrid(grid) {
             itemsIndexed(titles, key = { _, t -> t.id }) { _, t ->
                 val nav = LocalNav.current
@@ -142,15 +155,20 @@ private fun DoubanFind() {
 
 /** 筛选下拉：胶囊上写着当前选的，点开是菜单 */
 @Composable
-private fun Dropdown(options: List<String>, value: Int, set: (Int) -> Unit) {
+private fun Dropdown(options: List<String>, value: Int, set: (Int) -> Unit) =
+    SiteFilterDropdown(options, value, active = value != 0, set = set)
+
+@Composable
+private fun SiteFilterDropdown(options: List<String>, value: Int, active: Boolean, set: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    val idx = value.coerceIn(options.indices)
     Box {
-        Pill(options[value], value != 0, dropdown = true) { open = true }
+        Pill(options[idx], active, dropdown = true) { open = true }
         DropdownMenu(open, { open = false }, containerColor = PC.Card2) {
             options.forEachIndexed { i, o ->
                 DropdownMenuItem(
-                    text = { Text(o, color = if (i == value) Palette.Douban else Palette.T1, fontWeight = if (i == value) FontWeight.SemiBold else FontWeight.Normal) },
-                    onClick = { open = false; if (i != value) set(i) },
+                    text = { Text(o, color = if (i == idx) Palette.Douban else Palette.T1, fontWeight = if (i == idx) FontWeight.SemiBold else FontWeight.Normal) },
+                    onClick = { open = false; if (i != idx) set(i) },
                 )
             }
         }
@@ -217,19 +235,33 @@ private fun SiteFind() {
     BackHandler(enabled = trail.isNotEmpty()) { popFolder() }
 
     val cfgUrl = Sources.url.orEmpty()
-    val page = remember(cfgUrl, site.key, cls, folder) { SitePages.get("$cfgUrl|${site.key}|$cls" + (folder?.let { "|f:$it" } ?: "")) }
     val head = remember(cfgUrl, site.key) { SitePages.get("$cfgUrl|${site.key}|$HOME") }
-    fun load(p: dev.personal.tv.ui.screens.SitePage, c: String) =
-        p.load(ctx, scope, site, c) { first -> if (cls == HOME && trailS.isEmpty() && siteKey.let { it == null || it == site.key }) cls = first }
+    val basePage = remember(cfgUrl, site.key, cls, folder) {
+        SitePages.get("$cfgUrl|${site.key}|$cls" + (folder?.let { "|f:$it" } ?: ""))
+    }
+    val activeFilters = if (cls != HOME && folder == null) (head.filters[cls] ?: basePage.filters[cls]).orEmpty() else emptyList()
+    val filterStoreKey = "$cfgUrl|${site.key}|$cls"
+    val selectedFilters = if (activeFilters.isNotEmpty()) SiteFilterStore.get(filterStoreKey) else emptyMap()
+    val effectiveExtend = SiteFilterLogic.effectiveExtend(activeFilters, selectedFilters)
+    val extendSuffix = SiteFilterLogic.cacheSuffix(effectiveExtend)
+    val page = remember(cfgUrl, site.key, cls, folder, extendSuffix) {
+        SitePages.get("$cfgUrl|${site.key}|$cls" + (folder?.let { "|f:$it" } ?: "") + extendSuffix)
+    }
+    fun load(p: dev.personal.tv.ui.screens.SitePage, c: String, ext: Map<String, String> = emptyMap()) =
+        p.load(ctx, scope, site, c, ext) { first -> if (cls == HOME && trailS.isEmpty() && siteKey.let { it == null || it == site.key }) cls = first }
     LaunchedEffect(head) { if (head.classes == null) load(head, HOME) }
-    LaunchedEffect(page) { if (page !== head && page.items.isEmpty() && !page.end) load(page, folder ?: cls) }
+    LaunchedEffect(page) {
+        if (page !== head && page.items.isEmpty() && !page.end) {
+            load(page, folder ?: cls, if (folder == null) effectiveExtend else emptyMap())
+        }
+    }
     val grid = rememberLazyGridState()
     var lastKey by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(site.key, cls, folder) {
-        val k = "${site.key}|$cls|$folder"
+    LaunchedEffect(site.key, cls, folder, extendSuffix) {
+        val k = "${site.key}|$cls|$folder|$extendSuffix"
         if (k != lastKey) { if (lastKey.isNotEmpty()) runCatching { grid.scrollToItem(0) }; lastKey = k }
     }
-    LoadMore(grid, page.items.size) { load(page, folder ?: cls) }
+    LoadMore(grid, page.items.size) { load(page, folder ?: cls, if (folder == null) effectiveExtend else emptyMap()) }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = PC.Edge, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -242,6 +274,26 @@ private fun SiteFind() {
             val names = listOf("首页") + classes.map { it.name }
             PillRow(names, ids.indexOf(cls).coerceAtLeast(0), Modifier.padding(top = 2.dp)) { cls = ids[it] }
         }
+        if (activeFilters.isNotEmpty() && folder == null) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = PC.Edge, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                activeFilters.forEach { f ->
+                    val selIdx = SiteFilterLogic.selectedIndex(f, selectedFilters)
+                    val isNonDefault = effectiveExtend.containsKey(f.key)
+                    val labels = f.values.mapIndexed { idx, opt ->
+                        if (idx == f.defaultIndex && opt.value.isEmpty()) f.name else opt.name
+                    }
+                    SiteFilterDropdown(labels, selIdx, isNonDefault) { picked ->
+                        SiteFilterStore.set(filterStoreKey, SiteFilterLogic.select(activeFilters, selectedFilters, f.key, picked))
+                    }
+                }
+                if (effectiveExtend.isNotEmpty()) {
+                    Pill("重置", false) { SiteFilterStore.set(filterStoreKey, emptyMap()) }
+                }
+            }
+        }
         if (trail.isNotEmpty()) {
             Row(Modifier.padding(start = PC.Edge, end = PC.Edge, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Pill("‹ 上一层", false) { popFolder() }
@@ -251,8 +303,14 @@ private fun SiteFind() {
         val ratio = page.ratio ?: 2f / 3f
         when {
             page.items.isEmpty() && page.loading -> CenterNote("正在打开站点…")
-            page.items.isEmpty() && page.error != null -> Empty("这个站点打不开", page.error!!)
-            page.items.isEmpty() && page.end -> Empty("这一栏是空的", "换个分类看看")
+            page.items.isEmpty() && page.error != null -> Empty("这个站点打不开", page.error!!, button = "重试") {
+                page.retry(ctx, scope, site, folder ?: cls, if (folder == null) effectiveExtend else emptyMap())
+            }
+            page.items.isEmpty() && page.end -> Empty(
+                if (effectiveExtend.isNotEmpty()) "当前筛选下没有片子" else "这一栏是空的",
+                if (effectiveExtend.isNotEmpty()) "换个筛选条件或重置试试" else "换个分类看看",
+                button = if (effectiveExtend.isNotEmpty()) "重置筛选" else null,
+            ) { SiteFilterStore.set(filterStoreKey, emptyMap()) }
             else -> PosterGrid(grid, if (ratio >= 1.2f) GridCells.Adaptive(160.dp) else PosterCols) {
                 itemsIndexed(page.items, key = { _, t -> t.id }) { _, t ->
                     val fid = page.folders[t.id]

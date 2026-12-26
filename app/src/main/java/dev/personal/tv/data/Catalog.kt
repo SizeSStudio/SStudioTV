@@ -106,38 +106,38 @@ object Catalog {
                 snapshotFlow { dirtyVersion }
                     .drop(1).debounce(2500).collect { save() }
             }
-            if (System.currentTimeMillis() - hotAt > 3600_000 || hotTv.isEmpty()) refreshHot()
+            if (System.currentTimeMillis() - hotAt > HOT_STALE_MS || hotTv.isEmpty() || hotMovie.isEmpty()) {
+                refreshHot()
+                // 电视刚开机 Wi-Fi 尚未就绪时首刷可能失败：若首页仍空，8 秒后静默补拉一次
+                if (hotTv.isEmpty() && hotMovie.isEmpty()) {
+                    kotlinx.coroutines.delay(8_000L)
+                    if (hotTv.isEmpty() && hotMovie.isEmpty()) refreshHot()
+                }
+            }
             // 给首屏渲染和用户第一时间点播让路，再做连载更新与预取
-            kotlinx.coroutines.delay(if (DeviceTier.lowEnd) 5000L else 2500L)
+            kotlinx.coroutines.delay(if (DeviceTier.lowEnd) 8000L else 5000L)
             refreshAllAiring()
             prefetch()
         }
     }
 
     /**
-     * 后台预取：首页热门的详情、评分、相似，找片各类别的第一页。
-     * 都会进豆瓣接口的磁盘缓存，之后点进去不用等网络。低配老电视限制并发和数量，不抢首屏与播放资源。
+     * 后台预取：温和限速（单并发 + 间隔），仅预热剧集/电影首屏与前几部热门详情，
+     * 避免新家庭网络一启动就突发数十个豆瓣请求触发 403/429 拖垮前台最新片单拉取。
      */
     private suspend fun prefetch() {
         val low = DeviceTier.lowEnd
-        val sem = Semaphore(if (low) 1 else 3)
-        coroutineScope {
-            val cats = if (low) listOf("tv" to "电视剧", "movie" to "电影")
-            else listOf("tv" to "电视剧", "movie" to "电影", "tv" to "综艺", "tv" to "动画", "tv" to "纪录片")
-            cats.forEach { (type, tag) ->
-                launch { sem.withPermit { runCatching { browse(type, listOfNotNull(tag), "U", 0, if (low) 30 else 60, 0f) } } }
-            }
-            hot().take(if (low) 6 else 18).forEach { t ->
-                launch {
-                    sem.withPermit {
-                        val full = ensureFull(t.id) ?: t
-                        if (!low) {
-                            loadHeat(full)
-                            loadSimilar(full)
-                        }
-                    }
-                }
-            }
+        val cats = listOf("tv" to "电视剧", "movie" to "电影")
+        for ((type, tag) in cats) {
+            if (Douban.isBackgroundCoolingDown()) return
+            runCatching { browse(type, listOf(tag), "U", 0, if (low) 30 else 60, 0f, background = true) }
+            kotlinx.coroutines.delay(450L)
+        }
+        for (t in hot().take(if (low) 4 else 8)) {
+            if (Douban.isBackgroundCoolingDown()) return
+            if (titles[t.id]?.full == true) continue
+            runCatching { ensureFull(t.id, background = true) }
+            kotlinx.coroutines.delay(400L)
         }
         Log.i(TAG, "prefetch done (lowEnd=$low)")
     }
@@ -196,24 +196,62 @@ object Catalog {
         return out.distinctBy { it.id }
     }
 
-    suspend fun refreshHot() = withContext(Dispatchers.IO) {
-        withContext(Dispatchers.Main) { loading = true }
-        try {
-            val tv = Douban.recentHot("tv", 30)
-            val mv = Douban.recentHot("movie", 20)
-            withContext(Dispatchers.Main) {
-                put(tv + mv)
-                hotTv.clear(); hotTv.addAll(tv.map { it.id }.distinct())
-                hotMovie.clear(); hotMovie.addAll(mv.map { it.id }.distinct())
-                hotAt = System.currentTimeMillis()
-                error = null
-                markDirty()
+    private const val HOT_STALE_MS = 30 * 60_000L
+    private val hotLock = Mutex()
+
+    /** 前台恢复时检查：距上次刷新超过 30 分钟、或上次失败/列表为空时静默刷新最新热门 */
+    suspend fun refreshHotIfStale(maxAgeMs: Long = HOT_STALE_MS) {
+        if (System.currentTimeMillis() - hotAt > maxAgeMs || hotTv.isEmpty() || hotMovie.isEmpty() || error != null) {
+            refreshHot(force = false)
+        }
+    }
+
+    /**
+     * 刷新首页「最近热门」：剧集和电影并行独立拉取，单边失败不丢弃另一边的新数据；
+     * 空回包绝不清空现有片单；[force] = true 跳过本地磁盘缓存强制拉最新。
+     */
+    suspend fun refreshHot(force: Boolean = false): Boolean = hotLock.withLock {
+        withContext(Dispatchers.IO) {
+            withContext(Dispatchers.Main) { loading = true }
+            try {
+                val (tvRes, mvRes) = coroutineScope {
+                    val tvJob = async { runCatching { Douban.recentHot("tv", 30, force = force) } }
+                    val mvJob = async { runCatching { Douban.recentHot("movie", 20, force = force) } }
+                    tvJob.await() to mvJob.await()
+                }
+                val tv = tvRes.getOrNull().orEmpty()
+                val mv = mvRes.getOrNull().orEmpty()
+                val anyUpdated = tv.isNotEmpty() || mv.isNotEmpty()
+                withContext(Dispatchers.Main) {
+                    if (anyUpdated) {
+                        put(tv + mv)
+                        if (tv.isNotEmpty()) {
+                            hotTv.clear()
+                            hotTv.addAll(tv.map { it.id }.distinct())
+                        }
+                        if (mv.isNotEmpty()) {
+                            hotMovie.clear()
+                            hotMovie.addAll(mv.map { it.id }.distinct())
+                        }
+                        hotAt = System.currentTimeMillis()
+                        error = null
+                        markDirty()
+                    } else {
+                        val err = tvRes.exceptionOrNull() ?: mvRes.exceptionOrNull()
+                        Log.w(TAG, "hot", err)
+                        error = "豆瓣连不上：${err?.message ?: "返回为空"}"
+                    }
+                }
+                if (tvRes.isFailure) Log.w(TAG, "hot tv failed", tvRes.exceptionOrNull())
+                if (mvRes.isFailure) Log.w(TAG, "hot movie failed", mvRes.exceptionOrNull())
+                anyUpdated
+            } catch (e: Throwable) {
+                Log.w(TAG, "hot", e)
+                withContext(Dispatchers.Main) { error = "豆瓣连不上：${e.message}" }
+                false
+            } finally {
+                withContext(Dispatchers.Main) { loading = false }
             }
-        } catch (e: Throwable) {
-            Log.w(TAG, "hot", e)
-            withContext(Dispatchers.Main) { error = "豆瓣连不上：${e.message}" }
-        } finally {
-            withContext(Dispatchers.Main) { loading = false }
         }
     }
 
@@ -223,13 +261,13 @@ object Catalog {
     private val detailLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
 
     /** 补全详情（导演、简介、集数），已补全的直接返回；连载中的顺手在后台重拉一次集数 */
-    suspend fun ensureFull(id: String): Title? {
-        titles[id]?.takeIf { it.full }?.let { if (it.airing) appScope.launch { refreshAiring(id) }; return it }
+    suspend fun ensureFull(id: String, background: Boolean = false): Title? {
+        titles[id]?.takeIf { it.full }?.let { if (!background && it.airing) appScope.launch { refreshAiring(id) }; return it }
         val t = titles[id] ?: return null
         val lock = detailLocks.computeIfAbsent(id) { Mutex() }
         return lock.withLock {
             titles[id]?.takeIf { it.full }?.let { return@withLock it }
-            runCatching { withContext(Dispatchers.IO) { Douban.detail(id, t.dtype) } }
+            runCatching { withContext(Dispatchers.IO) { Douban.detail(id, t.dtype, background = background) } }
                 .onFailure { Log.w(TAG, "detail $id", it) }
                 .getOrNull()?.let { d ->
                     val merged = d.copy(poster = d.poster ?: t.poster)
@@ -247,9 +285,10 @@ object Catalog {
      * 不重拉的话完结了首页还一直写「更新中」。详情缓存 6 小时内直接用。
      */
     private suspend fun refreshAiring(id: String) {
+        if (Douban.isBackgroundCoolingDown()) return
         val old = titles[id]?.takeIf { it.full && it.airing } ?: return
         if (!airingChecked.add(id)) return
-        val d = runCatching { withContext(Dispatchers.IO) { Douban.detail(id, old.dtype, maxAge = 6 * 3600_000L) } }
+        val d = runCatching { withContext(Dispatchers.IO) { Douban.detail(id, old.dtype, maxAge = 6 * 3600_000L, background = true) } }
             .onFailure { Log.w(TAG, "airing $id", it); airingChecked.remove(id) }
             .getOrNull() ?: return
         withContext(Dispatchers.Main) {
@@ -259,11 +298,14 @@ object Catalog {
         }
     }
 
-    /** 启动时把在看的、想看的、首页热门里还在连载的都重拉一遍集数 */
+    /** 启动时把在看的、想看的、首页热门里还在连载的都重拉一遍集数（低速串行避免触发限流） */
     private suspend fun refreshAllAiring() {
         val ids = (Store.progress.keys + Store.wish + hotTv).distinct().filter { titles[it]?.airing == true }
-        val sem = Semaphore(3)
-        coroutineScope { ids.forEach { id -> launch { sem.withPermit { refreshAiring(id) } } } }
+        for (id in ids) {
+            if (Douban.isBackgroundCoolingDown()) break
+            refreshAiring(id)
+            kotlinx.coroutines.delay(350L)
+        }
         Log.i(TAG, "airing refreshed ${ids.size}")
         // 只改了集数，条目数没变，存盘的监听不会触发，这里自己存
         if (ids.isNotEmpty()) save()
@@ -380,8 +422,19 @@ object Catalog {
 
     // ---------------------------------------------------------------- 找片
 
-    suspend fun browse(type: String, tags: List<String>, sort: String, start: Int, count: Int, minScore: Float): List<Title> {
-        val list = withContext(Dispatchers.IO) { Douban.recommend(type, tags, sort, start, count, minScore) }
+    suspend fun browse(
+        type: String,
+        tags: List<String>,
+        sort: String,
+        start: Int,
+        count: Int,
+        minScore: Float,
+        force: Boolean = false,
+        background: Boolean = false,
+    ): List<Title> {
+        val list = withContext(Dispatchers.IO) {
+            Douban.recommend(type, tags, sort, start, count, minScore, force = force, background = background)
+        }
         withContext(Dispatchers.Main) { put(list) }
         return list.map { titles[it.id] ?: it }
     }
