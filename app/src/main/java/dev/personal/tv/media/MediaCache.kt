@@ -195,11 +195,45 @@ object MediaCache {
             .build()
     }
 
+    /**
+     * 清洗插件返回的 HTTP 请求头，避免 OkHttp 因头值含换行符或中文（如带中文片名的 Referer / 含换行的 Cookie）
+     * 直接抛出 IllegalArgumentException 导致起播失败。
+     */
+    internal fun sanitizeHeaders(headers: Map<String, String>): Map<String, String> {
+        if (headers.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, String>(headers.size)
+        for ((rawKey, rawVal) in headers) {
+            val k = rawKey.trim()
+            if (k.isEmpty() || k.any { it.code !in 0x21..0x7E || it == ':' }) continue
+            val clean = sanitizeHeaderValue(rawVal)
+            if (clean.isNotEmpty()) out[k] = clean
+        }
+        return out
+    }
+
+    internal fun sanitizeHeaderValue(raw: String): String {
+        val trimmed = raw.replace("\r", "").replace("\n", "").trim()
+        if (trimmed.isEmpty()) return ""
+        val sb = StringBuilder(trimmed.length)
+        for (ch in trimmed) {
+            when {
+                ch == '\t' || ch.code in 0x20..0x7E -> sb.append(ch)
+                ch.code > 0x7E -> {
+                    for (b in ch.toString().toByteArray(Charsets.UTF_8)) {
+                        sb.append("%%%02X".format(b.toInt() and 0xFF))
+                    }
+                }
+            }
+        }
+        return sb.toString()
+    }
+
     fun upstream(headers: Map<String, String>, meter: TransferListener? = null): OkHttpDataSource.Factory {
-        val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
+        val safe = sanitizeHeaders(headers)
+        val ua = safe.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
         return OkHttpDataSource.Factory(Net.mediaClient).apply { meter?.let { setTransferListener(it) } }
             .setUserAgent(ua ?: UA)
-            .setDefaultRequestProperties(headers.filterKeys { !it.equals("User-Agent", true) })
+            .setDefaultRequestProperties(safe.filterKeys { !it.equals("User-Agent", true) })
     }
 
     /**

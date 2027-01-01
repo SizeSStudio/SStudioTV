@@ -24,12 +24,13 @@ class LocalServer private constructor(port: Int) : NanoHTTPD(null, port) {
         var uri = session.uri
         val viaToken = t != null && uri.startsWith("/$t/")
         if (viaToken) uri = uri.removePrefix("/$t")
-        if (!isLocal(session.remoteIpAddress) && !(viaToken && uri == "/proxy" && params["do"] == "pan")) {
+        val isProxyPath = uri == "/proxy" || uri.startsWith("/proxy/")
+        if (!isLocal(session.remoteIpAddress) && !(viaToken && isProxyPath && params["do"] == "pan")) {
             return newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "forbidden")
         }
-        return when (uri) {
-            "/proxy" -> proxy(mergeProxyParams(params, session.headers))
-            "/" -> text("ok")
+        return when {
+            isProxyPath -> proxy(mergeProxyParams(params, session.headers))
+            uri == "/" -> text("ok")
             else -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "not found")
         }
     }
@@ -140,6 +141,8 @@ class LocalServer private constructor(port: Int) : NanoHTTPD(null, port) {
          */
         @Synchronized
         fun releasePrimary() {
+            // 插件设置中心（扫码登录页）正在前台时绝不释放 9978，避免 MainActivity.onStop() 把登录代理停掉
+            if (dev.personal.tv.spider.QuietToasts.allow) return
             servers.filter { it.listeningPort == PRIMARY }.forEach { s ->
                 runCatching { s.stop() }
                 servers.remove(s)

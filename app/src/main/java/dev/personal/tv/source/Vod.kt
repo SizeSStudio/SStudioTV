@@ -276,10 +276,12 @@ object VodJson {
     fun play(text: String, fallbackUrl: String): PlayInfo {
         val o = root(text) ?: return PlayInfo(normalizeUrl(fallbackUrl), emptyMap(), parse = true, jx = false)
         val u = o.get("url")
-        // 多清晰度时 url 可能是 ["1080P", "http://…", "720P", "http://…"] 或 "1080P$http://…#720P$http://…"
+        // 多清晰度时 url 可能是 ["1080P", "http://…", "720P", "http://…"]、纯 URL 数组 ["http://…", "http://…"] 或 "1080P$http://…#720P$http://…"
         val variants = when {
             u?.isJsonArray == true -> u.asJsonArray.toList().let { a ->
-                (if (a.size == 1) a else a.filterIndexed { i, _ -> i % 2 == 1 })
+                val firstStr = a.firstOrNull()?.takeIf { v -> v.isJsonPrimitive && v.asJsonPrimitive.isString }?.asString?.trim().orEmpty()
+                val rawUrlArray = a.size == 1 || firstStr.startsWith("http://", true) || firstStr.startsWith("https://", true) || firstStr.startsWith("//")
+                (if (rawUrlArray) a else a.filterIndexed { i, _ -> i % 2 == 1 })
                     .mapNotNull { it.takeIf { v -> v.isJsonPrimitive && v.asJsonPrimitive.isString }?.asString }
                     .map(::normalizeUrl)
                     .filter { it.isNotBlank() }.distinct()

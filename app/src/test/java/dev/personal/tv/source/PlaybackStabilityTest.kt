@@ -217,4 +217,35 @@ class PlaybackStabilityTest {
         assertEquals(1, ColdResume.indexIn(multiVersionEps, 1, realSamples.first(), 46, t))
         assertEquals(3, ColdResume.indexIn(multiVersionEps, 2, "第02集", 46, t))
     }
+
+    @Test fun quarkHardeningCoversProxySubpathHeaderSanitizationCrossPanAbortAndRawUrlArray() {
+        // 1. /proxy/xxx.mp4 子路径识别为本地代理
+        assertTrue(PlaySession.isLocalProxy("http://127.0.0.1:9978/proxy/ep1.mp4?do=quark&id=1"))
+        assertTrue(PlaySession.isLocalProxy("http://127.0.0.1:9978/proxy?do=quark"))
+
+        // 2. 跨网盘登录提示绝不误中止当前网盘解析（如播夸克时收到 UC/阿里 提示）
+        assertFalse(PlaySession.isLoginToastForPan("夸克", "网盘源需使用UC浏览器APP扫码登录"))
+        assertFalse(PlaySession.isLoginToastForPan("夸克", "阿里云盘Token已过期"))
+        assertTrue(PlaySession.isLoginToastForPan("夸克", "夸克Cookie已失效，请重新登录"))
+        assertTrue(PlaySession.isLoginToastForPan("夸克", "未扫码登录无法观看"))
+
+        // 3. 插件请求头含换行/中文 Referer 时清洗后可安全送入 OkHttp
+        val safe = dev.personal.tv.media.MediaCache.sanitizeHeaders(
+            mapOf(
+                "Cookie" to " __pus=abc123;\r\n ",
+                "Referer" to "https://pan.quark.cn/s/大明王朝1566",
+                "Bad:Key" to "ignore",
+                "User-Agent" to "Mozilla/5.0\nTest",
+            ),
+        )
+        assertEquals("__pus=abc123;", safe["Cookie"])
+        assertTrue(safe["Referer"]!!.startsWith("https://pan.quark.cn/s/%E5%A4%A7"))
+        assertEquals("Mozilla/5.0Test", safe["User-Agent"])
+        assertNull(safe["Bad:Key"])
+
+        // 4. 纯 URL 数组不丢第一条地址
+        val info = VodJson.play("""{"url":["https://a.example/1.mp4","https://b.example/2.mp4"]}""", "")
+        assertEquals("https://a.example/1.mp4", info.url)
+        assertEquals(listOf("https://b.example/2.mp4"), info.alternatives)
+    }
 }

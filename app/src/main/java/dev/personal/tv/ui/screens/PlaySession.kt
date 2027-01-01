@@ -1238,7 +1238,12 @@ class PlaySession(
                 why = it.take(48) + if (needLogin) "（在「设置 → 网盘登录」登录）" else ""
                 if (needLogin) {
                     loginLine = l
-                    Lines.panOf(l.flag)?.let { pan -> dev.personal.tv.source.PanLogin.markLocked(pan) }
+                    val linePan = Lines.panOf(l.flag)
+                    val errPan = Lines.panOf(it)
+                    // 仅当报错未指明其它网盘、或与当前线路属同一网盘时才锁定，防 UC/阿里报错误锁夸克
+                    if (linePan != null && (errPan == null || errPan == linePan)) {
+                        dev.personal.tv.source.PanLogin.markLocked(linePan)
+                    }
                 }
             }
             null
@@ -1307,17 +1312,21 @@ class PlaySession(
                 if (pan == null) {
                     resolve(c, l, e)
                 } else {
-                    val seqBefore = dev.personal.tv.source.PluginNotes.blockingLoginSeq.get()
+                    var seenSeq = dev.personal.tv.source.PluginNotes.blockingLoginSeq.get()
                     // 必须跑在独立的 bgIoScope 上：插件的 Binder 调用不可中断，放进 supervisorScope 会死等子协程结束（25s）
                     val work = dev.personal.tv.source.bgIoScope.async { resolve(c, l, e) }
                     try {
                         var abortedMsg: String? = null
                         while (work.isActive) {
                             if (withTimeoutOrNull(250) { work.join() } != null) break
-                            if (dev.personal.tv.source.PluginNotes.blockingLoginSeq.get() > seqBefore) {
+                            val curSeq = dev.personal.tv.source.PluginNotes.blockingLoginSeq.get()
+                            if (curSeq > seenSeq) {
+                                seenSeq = curSeq
+                                val msg = dev.personal.tv.source.PluginNotes.lastBlockingLogin?.text
+                                if (!isLoginToastForPan(pan, msg)) continue
                                 // 宽限 1.2s：如果插件紧接着给出了地址就照常播，否则就是卡在扫码弹窗里了
                                 if (withTimeoutOrNull(1_200) { work.join() } != null) break
-                                abortedMsg = dev.personal.tv.source.PluginNotes.lastBlockingLogin?.text ?: "请先登录${pan}网盘"
+                                abortedMsg = msg ?: "请先登录${pan}网盘"
                                 break
                             }
                         }
@@ -1732,12 +1741,20 @@ class PlaySession(
             }
         }
 
-        /** 是否为本机 :spider 本地代理地址（如玩偶夸克 127.0.0.1:9978/proxy?do=quark...） */
+        /** 是否为本机 :spider 本地代理地址（如玩偶夸克 127.0.0.1:9978/proxy?do=quark... 或 /proxy/xxx.mp4） */
         internal fun isLocalProxy(url: String): Boolean {
             val u = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return false
             val host = u.host?.lowercase().orEmpty()
             val path = u.path.orEmpty()
-            return (host == "127.0.0.1" || host == "localhost") && (path == "/proxy" || path.endsWith("/proxy"))
+            return (host == "127.0.0.1" || host == "localhost") &&
+                (path == "/proxy" || path.startsWith("/proxy/") || path.endsWith("/proxy"))
+        }
+
+        /** 判断某条阻塞登录提示是否适用于当前网盘：若提示明确指出了另一家网盘（如正在播夸克却收到 UC 提示），则不误中止 */
+        internal fun isLoginToastForPan(targetPan: String, toastText: String?): Boolean {
+            if (toastText.isNullOrBlank()) return true
+            val mentioned = Lines.panOf(toastText)
+            return mentioned == null || mentioned == targetPan
         }
 
         private val PAN_DIRECT_HOSTS = listOf(
