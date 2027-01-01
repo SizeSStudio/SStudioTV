@@ -18,6 +18,8 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -29,14 +31,20 @@ import java.util.concurrent.TimeUnit
  * 覆盖安装（同一把签名）不动应用数据：片源、记录、设置都在。
  *
  * 只请求 GitHub 和加速镜像，请求里只有版本号（User-Agent），不带任何个人信息。
- * 国内直连 GitHub 常常很慢，下载先试直连，慢了换镜像。
+ * 检测更新并发竞速直连与多个可用镜像的 GitHub API，最快返回的立即生效，避免国内电视直连超时导致检测不到更新。
  */
 object Updater {
     private const val TAG = "Updater"
     private const val REPO = "SizeSStudio/SStudioTV"
-    private const val EVERY = 12 * 3600_000L
-    /** 下载加速镜像：前缀 + 原 GitHub 地址 */
-    private val MIRRORS = listOf("", "https://ghfast.top/", "https://gh-proxy.com/")
+    private const val EVERY = 4 * 3600_000L
+    private const val RETRY_AFTER_FAIL = 10 * 60_000L
+    /** 加速镜像：前缀 + 原 GitHub / api.github.com 地址（直连与镜像并列） */
+    internal val MIRRORS = listOf(
+        "",
+        "https://gh-proxy.com/",
+        "https://gh-proxy.org/",
+        "https://hk.gh-proxy.org/",
+    )
 
     enum class St { IDLE, CHECKING, LATEST, AVAILABLE, DOWNLOADING, READY, FAILED }
 
@@ -51,6 +59,9 @@ object Updater {
     private var currentCode = 0L
     private var apkUrl: String? = null
     private var apk: File? = null
+    /** 本次检查最先通的镜像前缀，下载时优先走它 */
+    @Volatile private var preferredMirror: String? = null
+    @Volatile private var lastFailedAt = 0L
     private lateinit var app: Context
     /** 去开了「允许安装应用」：回到 App 时接着装 */
     private var resumeInstall = false
@@ -71,10 +82,22 @@ object Updater {
         }
         // 装好新版以后，上次下的包没用了
         File(app.cacheDir, "update").listFiles()?.forEach { it.delete() }
+        checkInBackgroundIfDue()
+    }
+
+    /** 启动或电视常驻回到前台时按间隔静默检查（4 小时一次；上次失败 10 分钟后可重试） */
+    private fun checkInBackgroundIfDue() {
+        if (!::app.isInitialized) return
         val sp = app.getSharedPreferences("update", Context.MODE_PRIVATE)
-        if (System.currentTimeMillis() - sp.getLong("at", 0) > EVERY) scope.launch {
+        val now = System.currentTimeMillis()
+        val due = when (state) {
+            St.CHECKING, St.DOWNLOADING, St.AVAILABLE, St.READY -> false
+            St.FAILED -> now - lastFailedAt > RETRY_AFTER_FAIL
+            St.IDLE, St.LATEST -> now - sp.getLong("at", 0) > EVERY
+        }
+        if (!due) return
+        scope.launch {
             val found = check()
-            // 仅在联网检查成功（非 FAILED）后记录本次检查时间，避免电视开机断网时白白等 12 小时
             if (state != St.FAILED) sp.edit().putLong("at", System.currentTimeMillis()).apply()
             if (found && latest != sp.getString("told", null)) {
                 sp.edit().putString("told", latest).apply()
@@ -105,7 +128,9 @@ object Updater {
         }
     }
 
-    /** 返回：有没有新版本 */
+    private data class CheckHit(val tag: String, val url: String, val mirror: String)
+
+    /** 返回：有没有新版本（并发竞速直连 API、镜像 API 与直连 302，谁先成功立刻返回） */
     suspend fun check(): Boolean = withContext(Dispatchers.IO) {
         val cur = withContext(Dispatchers.Main) {
             if (state == St.CHECKING || state == St.DOWNLOADING) return@withContext state
@@ -113,22 +138,54 @@ object Updater {
             null
         }
         if (cur != null) return@withContext cur == St.AVAILABLE
-        val r = runCatching { fromApi() }.onFailure { Log.w(TAG, "api", it) }.getOrNull()
-            ?: MIRRORS.firstNotNullOfOrNull { m -> runCatching { fromRedirect(m) }.onFailure { Log.w(TAG, "redirect $m", it) }.getOrNull() }
-        if (r == null) {
+        val hit = raceCheck()
+        if (hit == null) {
+            lastFailedAt = System.currentTimeMillis()
             ui { state = St.FAILED; note = "连不上 GitHub，过会儿再试" }
             return@withContext false
         }
-        val (tag, url) = r
-        val ver = tag.removePrefix("v")
-        apkUrl = url
-        Log.i(TAG, "最新 $ver · 当前 $current · $url")
+        val ver = hit.tag.removePrefix("v")
+        apkUrl = hit.url
+        preferredMirror = hit.mirror
+        Log.i(TAG, "最新 $ver · 当前 $current · via='${hit.mirror}' · ${hit.url}")
         val newer = newer(ver, current)
         ui {
             latest = ver
             state = if (newer) St.AVAILABLE else St.LATEST
         }
         newer
+    }
+
+    private suspend fun raceCheck(): CheckHit? = coroutineScope {
+        val tasks: List<suspend () -> CheckHit?> = MIRRORS.map { m ->
+            suspend {
+                runCatching {
+                    val (tag, url) = fromApi(m)
+                    CheckHit(tag, url, m)
+                }.onFailure { Log.w(TAG, "api '$m'", it) }.getOrNull()
+            }
+        } + suspend {
+            runCatching {
+                val (tag, url) = fromRedirect("")
+                CheckHit(tag, url, "")
+            }.onFailure { Log.w(TAG, "redirect ''", it) }.getOrNull()
+        }
+        val ch = Channel<CheckHit?>(tasks.size)
+        val jobs = tasks.map { t -> launch(Dispatchers.IO) { ch.send(t()) } }
+        var winner: CheckHit? = null
+        try {
+            repeat(tasks.size) {
+                val r = ch.receive()
+                if (r != null && winner == null) {
+                    winner = r
+                    jobs.forEach { it.cancel() }
+                    return@coroutineScope winner
+                }
+            }
+            winner
+        } finally {
+            jobs.forEach { it.cancel() }
+        }
     }
 
     /** 版本号逐段比数字：0.9.10 > 0.9.9 */
@@ -142,18 +199,33 @@ object Updater {
         return false
     }
 
-    private fun call(url: String, redirects: Boolean = true) = Net.client.newBuilder()
-        .followRedirects(redirects).followSslRedirects(redirects).callTimeout(20, TimeUnit.SECONDS).build()
-        .newCall(Request.Builder().url(url).header("User-Agent", ua).build()).execute()
-
-    private fun fromApi(): Pair<String, String> = call("https://api.github.com/repos/$REPO/releases/latest").use { r ->
-        if (!r.isSuccessful) error("HTTP ${r.code}")
-        val o = JsonParser.parseString(r.body!!.string()).asJsonObject
-        val tag = o.get("tag_name").asString
-        val asset = o.getAsJsonArray("assets").map { it.asJsonObject }
-            .firstOrNull { it.get("name").asString.endsWith(".apk") } ?: error("没有 apk")
-        tag to asset.get("browser_download_url").asString
+    internal fun parseReleaseApi(body: String): Pair<String, String> {
+        val o = JsonParser.parseString(body).asJsonObject
+        val tag = o.get("tag_name").asString.trim().takeIf { it.isNotEmpty() } ?: error("缺少 tag_name")
+        val prefix = "https://github.com/$REPO/releases/download/"
+        val assetUrl = o.getAsJsonArray("assets")?.mapNotNull { runCatching { it.asJsonObject }.getOrNull() }
+            ?.firstOrNull { it.get("name")?.asString?.endsWith(".apk") == true }
+            ?.get("browser_download_url")?.asString?.trim()
+            ?.takeIf { it.startsWith(prefix) }
+            ?: "${prefix}$tag/SStudioTV-${tag.removePrefix("v")}.apk"
+        return tag to assetUrl
     }
+
+    internal fun downloadOrder(preferred: String? = preferredMirror): List<String> =
+        if (preferred != null && preferred in MIRRORS) listOf(preferred) + MIRRORS.filter { it != preferred }
+        else MIRRORS
+
+    private fun call(url: String, redirects: Boolean = true) = Net.client.newBuilder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .followRedirects(redirects).followSslRedirects(redirects).callTimeout(12, TimeUnit.SECONDS).build()
+        .newCall(Request.Builder().url(url).header("User-Agent", ua).header("Accept", "application/vnd.github+json").build()).execute()
+
+    private fun fromApi(mirror: String = ""): Pair<String, String> =
+        call("${mirror}https://api.github.com/repos/$REPO/releases/latest").use { r ->
+            if (!r.isSuccessful) error("HTTP ${r.code}")
+            parseReleaseApi(r.body!!.string())
+        }
 
     /** api.github.com 不通时：releases/latest 会跳到 …/tag/vX.Y.Z，APK 名字按发布的惯例拼 */
     private fun fromRedirect(mirror: String): Pair<String, String> = call("${mirror}https://github.com/$REPO/releases/latest", redirects = false).use { r ->
@@ -172,8 +244,9 @@ object Updater {
         val dir = File(app.cacheDir, "update").apply { mkdirs() }
         val f = File(dir, "SStudioTV-$ver.apk")
         var why = ""
-        for ((i, m) in MIRRORS.withIndex()) {
-            val last = i == MIRRORS.lastIndex
+        val order = downloadOrder()
+        for ((i, m) in order.withIndex()) {
+            val last = i == order.lastIndex
             val ok = runCatching { fetch(m + url, f, giveUpIfSlow = !last) }.onFailure { why = it.message.orEmpty(); Log.w(TAG, "download via '$m'", it) }.getOrDefault(false)
             if (ok) {
                 val err = verify(f)
@@ -261,11 +334,14 @@ object Updater {
         return sigs.map { s -> md.digest(s.toByteArray()).joinToString("") { "%02x".format(it) } }.toSet()
     }
 
-    /** MainActivity.onResume：从「允许安装应用」设置页回来，允许了就接着装 */
+    /** MainActivity.onResume：从「允许安装应用」设置页回来接着装；常驻后台超时后静默复查更新 */
     fun onResume(ctx: Context) {
-        if (!resumeInstall || state != St.READY) return
-        resumeInstall = false
-        if (Build.VERSION.SDK_INT >= 26 && ctx.packageManager.canRequestPackageInstalls()) install(ctx)
+        if (resumeInstall && state == St.READY) {
+            resumeInstall = false
+            if (Build.VERSION.SDK_INT >= 26 && ctx.packageManager.canRequestPackageInstalls()) install(ctx)
+            return
+        }
+        checkInBackgroundIfDue()
     }
 
     private fun install(ctx: Context) {
