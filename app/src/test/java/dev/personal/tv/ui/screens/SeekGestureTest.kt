@@ -171,5 +171,30 @@ class SeekGestureTest {
         assertFalse(g.anyActive)
     }
 
+    @Test fun autoHideResumesAfterTapSeekCommitAndCancel() {
+        val g = SeekGesture()
+        // 短按松手后进入 350ms 防抖态（tapActive=true），此时不得隐藏控制栏
+        assertTrue(g.accumulateTap(1, 0, 100_000, dur, true))
+        assertFalse(
+            shouldAutoHideControls(
+                controls = true, sheet = false, strip = false, quickBarOpen = false,
+                playing = true, holding = false, tapPending = g.tapActive,
+            ),
+        )
+        // 350ms 后 commitTap() 将 tapActive 置回 false，控制栏必须恢复自动隐藏
+        assertEquals(110_000L, g.commitTap())
+        assertTrue(
+            shouldAutoHideControls(
+                controls = true, sheet = false, strip = false, quickBarOpen = false,
+                playing = true, holding = false, tapPending = g.tapActive,
+            ),
+        )
+        // 暂停态、长按中、或浮层展开时不得自动隐藏
+        assertFalse(shouldAutoHideControls(true, false, false, false, playing = false, holding = false, tapPending = false))
+        assertFalse(shouldAutoHideControls(true, false, false, false, playing = true, holding = true, tapPending = false))
+        assertFalse(shouldAutoHideControls(true, sheet = true, strip = false, quickBarOpen = false, playing = true, holding = false, tapPending = false))
+        assertFalse(shouldAutoHideControls(true, sheet = false, strip = false, quickBarOpen = true, playing = true, holding = false, tapPending = false))
+    }
+
     private fun SeekGesture.target() = targetMs
 }

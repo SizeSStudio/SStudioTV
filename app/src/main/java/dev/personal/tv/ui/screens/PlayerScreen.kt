@@ -136,6 +136,17 @@ object PlayerPrefs {
 
 private enum class QuickBar { NONE, SUBTITLE, SPEED, SKIP }
 
+/** 播放控制栏是否应开启 5 秒无操作自动收起（纯函数，供单测直接校验所有手势状态流转） */
+internal fun shouldAutoHideControls(
+    controls: Boolean,
+    sheet: Boolean,
+    strip: Boolean,
+    quickBarOpen: Boolean,
+    playing: Boolean,
+    holding: Boolean,
+    tapPending: Boolean,
+): Boolean = controls && !sheet && !strip && !quickBarOpen && playing && !holding && !tapPending
+
 /**
  * 播放页：Media3 真播放，线路来自多源合并（[Lines]）。
  * - 无控制栏时：OK 暂停 / 继续（同时露出控制栏，暂停时不自动收起；还在加载时只露控制栏），上下 呼出控制栏，菜单键直接打开线路面板，
@@ -169,16 +180,19 @@ fun PlayerScreen(r: Route.Player) {
     var preview by remember { mutableStateOf<Long?>(null) }
     var previewDeltaMs by remember { mutableLongStateOf(0L) }
     var holding by remember { mutableStateOf(false) }
+    var tapPending by remember { mutableStateOf(false) }
     var tapTick by remember { mutableIntStateOf(0) }
     fun syncPreview() {
         preview = gesture.shownTargetMs
         previewDeltaMs = gesture.shownDeltaMs
+        tapPending = gesture.tapActive
     }
     fun cancelSeek() {
         gesture.cancel()
         preview = null
         previewDeltaMs = 0L
         holding = false
+        tapPending = false
     }
     val idle = !controls && !sheet && !strip && quickBar == QuickBar.NONE && ps.fail == null && !ps.endedFinal
     // 续播时 posMs 一开始就是上次的位置、playing 是 playWhenReady，都不能说明有画面；线路真起播了才算
@@ -199,9 +213,13 @@ fun PlayerScreen(r: Route.Player) {
     // 按主页键、进屏保：暂停（不然在后台接着出声）；回来时停在暂停、把控制条亮出来
     OnAppHidden(onHide = { cancelSeek(); ps.onHidden() }, onShow = { ps.onShown(); controls = true })
     LaunchedEffect(ps.notice) { ps.notice?.let { nav.toast(it); ps.notice = null } }
-    LaunchedEffect(controls, lastInput, sheet, strip, quickBar, ps.playing, holding, tapTick) {
-        if (controls && !sheet && !strip && quickBar == QuickBar.NONE && ps.playing && !holding && !gesture.tapActive) { delay(5000); controls = false }
+    LaunchedEffect(controls, lastInput, sheet, strip, quickBar, ps.playing, holding, tapPending) {
+        if (shouldAutoHideControls(controls, sheet, strip, quickBar != QuickBar.NONE, ps.playing, holding, tapPending)) {
+            delay(5000)
+            controls = false
+        }
     }
+    LaunchedEffect(controls) { if (!controls) barFocused = false }
     // 短按连点累加防抖：停手 350ms 后一次性提交 seek，避免每按一下都触发解码缓冲
     LaunchedEffect(tapTick) {
         if (tapTick == 0 || !gesture.tapActive) return@LaunchedEffect
@@ -209,6 +227,7 @@ fun PlayerScreen(r: Route.Player) {
         if (!gesture.active && gesture.tapActive) {
             val target = gesture.commitTap()
             syncPreview()
+            lastInput = System.nanoTime()
             if (target != null && seekOk) ps.seekTo(target)
         }
     }
@@ -246,9 +265,9 @@ fun PlayerScreen(r: Route.Player) {
         }
     }
     // 仅拦截实际展开的浮层或手势；出错态（ps.fail != null）与播完态直接放行单按退出，绝不锁死返回键
-    BackHandler(enabled = gesture.anyActive || sheet || quickBar != QuickBar.NONE || strip || controls) {
+    BackHandler(enabled = holding || tapPending || sheet || quickBar != QuickBar.NONE || strip || controls) {
         when {
-            gesture.anyActive -> cancelSeek()
+            gesture.anyActive || holding || tapPending -> cancelSeek()
             sheet -> sheet = false
             quickBar != QuickBar.NONE -> quickBar = QuickBar.NONE
             strip -> strip = false
@@ -666,8 +685,9 @@ fun PlayerScreen(r: Route.Player) {
                         onConfirm = {
                             if (gesture.anyActive && preview != null) {
                                 val target = gesture.commitNow()
-                                syncPreview()
                                 holding = false
+                                syncPreview()
+                                lastInput = System.nanoTime()
                                 if (target != null) ps.seekTo(target)
                                 if (!ps.playing) ps.togglePlay()
                             } else {

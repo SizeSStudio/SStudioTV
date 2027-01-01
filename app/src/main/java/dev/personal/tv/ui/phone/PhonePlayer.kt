@@ -158,7 +158,7 @@ fun PhonePlayer(r: Route.Player) {
     /** 长按画面临时 2× 倍速状态 */
     var boosting by remember { mutableStateOf(false) }
 
-    OnAppHidden(onHide = { ps.onHidden() }, onShow = { ps.onShown(); controls = true })
+    OnAppHidden(onHide = { dragPos = null; ps.onHidden() }, onShow = { ps.onShown(); controls = true })
     LaunchedEffect(ps.notice) { ps.notice?.let { nav.toast(it); ps.notice = null } }
     LaunchedEffect(gesture, gestureAutoHide) {
         if (gesture != null && gestureAutoHide) {
