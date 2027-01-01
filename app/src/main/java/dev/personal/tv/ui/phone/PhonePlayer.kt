@@ -330,7 +330,10 @@ fun PhonePlayer(r: Route.Player) {
                     Column(Modifier.weight(1f).padding(start = 4.dp)) {
                         Tx(t.name + if (t.isEpisodic) "  " + ps.epText() else "", 16.sp, Color.White, FontWeight.Bold)
                         Tx(ps.line?.let { "${it.siteName} · ${it.flag}" } ?: "还没有线路", 11.5.sp, Palette.T2)
-                        val statsText = ps.mediaStats?.summary(ps.rate).orEmpty()
+                        val statsText = listOfNotNull(
+                            ps.mediaStats?.summary(ps.rate)?.takeIf(String::isNotEmpty),
+                            ps.adFilterBadge,
+                        ).joinToString(" · ")
                         if (statsText.isNotEmpty()) Tx(statsText, 10.sp, Palette.T3)
                     }
                     Box(

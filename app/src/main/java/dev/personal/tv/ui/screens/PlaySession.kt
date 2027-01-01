@@ -127,6 +127,9 @@ class PlaySession(
     /** 播放控制栏顶部实时媒体信息（分辨率 / 编码 / HDR / 音轨 / 软硬解） */
     var mediaStats by mutableStateOf<MediaStats?>(null)
         private set
+    /** 本集已通过 M3U8 去广告剔除的切片摘要（如「已去广告 3 段 (53s)」），无广告时为 null */
+    var adFilterBadge by mutableStateOf<String?>(null)
+        private set
     private var activeVideoDecoderName: String? = null
     private var activeVideoIsSoftware: Boolean? = null
 
@@ -1345,7 +1348,15 @@ class PlaySession(
         } else {
             MediaCache.factory(info.headers, MediaCache.play, meter)
         }
-        val ds = dev.personal.tv.media.AdFilterDataSourceFactory(baseDs) { cfg?.rules.orEmpty() }
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        val ds = dev.personal.tv.media.AdFilterDataSourceFactory(
+            upstream = baseDs,
+            rulesProvider = { cfg?.rules.orEmpty() },
+            onFiltered = { res ->
+                val badge = res.badge()
+                if (badge != null) mainHandler.post { if (!released) adFilterBadge = badge }
+            },
+        )
         val allSubs = info.subs + userAddedSubs
         val subConfigs = buildSubtitleConfigurations(allSubs)
         currentExternalSubLabels = allSubs.map { it.name }.toSet()
@@ -1375,6 +1386,7 @@ class PlaySession(
         bufferingSince = 0
         failedDecoder = null
         rendered = false
+        adFilterBadge = null
         player.setMediaSource(DefaultMediaSourceFactory(ds).createMediaSource(item), startMs)
         player.setPlaybackSpeed(speed)
         player.prepare()
@@ -1501,7 +1513,7 @@ class PlaySession(
             prefetchText = "下一集已就绪"
             return
         }
-        val nf = MediaCache.factory(info.headers, MediaCache.play, background = true)
+        val nf = MediaCache.factory(info.headers, MediaCache.play, background = true, adRules = { cfg?.rules.orEmpty() })
         val item = MediaItem.Builder().setUri(info.url).apply {
             when (fmt) {
                 "hls" -> setMimeType(MimeTypes.APPLICATION_M3U8)

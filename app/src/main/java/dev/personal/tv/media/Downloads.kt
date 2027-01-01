@@ -297,11 +297,12 @@ object Downloads {
     fun pause(it: Item) = DownloadService.sendSetStopReason(app, DlService::class.java, it.id, 1, false)
     fun resume(it: Item) = DownloadService.sendSetStopReason(app, DlService::class.java, it.id, Download.STOP_REASON_NONE, false)
 
-    /** 每一集用自己的请求头（Referer、UA）下载 */
+    /** 每一集用自己的请求头（Referer、UA）下载，并同步套用去广告规则 */
     private object HeaderFactory : DownloaderFactory {
         override fun createDownloader(r: DownloadRequest): Downloader {
             val h = meta(r)?.headers.orEmpty()
-            return DefaultDownloaderFactory(MediaCache.factory(h, MediaCache.downloads, background = true), executor).createDownloader(r)
+            val ds = MediaCache.factory(h, MediaCache.downloads, background = true, adRules = { emptyList() })
+            return DefaultDownloaderFactory(ds, executor).createDownloader(r)
         }
     }
 

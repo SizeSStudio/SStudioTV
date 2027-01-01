@@ -621,7 +621,10 @@ fun PlayerScreen(r: Route.Player) {
                     T(t.name, 17.sp, weight = FontWeight.Bold)
                     val where = ps.line?.let { "${dev.personal.tv.source.SourceSearch.siteLabel(it.siteName)} · ${it.flag}" } ?: "暂未选定播放源"
                     T((if (t.isEpisodic) ps.epText() + " · " else "") + where, 11.sp, Palette.T2, modifier = Modifier.padding(top = 2.dp))
-                    val statsText = ps.mediaStats?.summary(ps.rate).orEmpty()
+                    val statsText = listOfNotNull(
+                        ps.mediaStats?.summary(ps.rate)?.takeIf(String::isNotEmpty),
+                        ps.adFilterBadge,
+                    ).joinToString(" · ")
                     if (statsText.isNotEmpty()) {
                         T(statsText, 9.5.sp, Palette.T3, modifier = Modifier.padding(top = 2.dp))
                     }

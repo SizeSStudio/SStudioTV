@@ -206,8 +206,17 @@ object MediaCache {
      * 带缓存的数据源。[background] = 后台下载用：播放器缺缓冲时让路（[priority]）。
      * 缓存坏了（写满、文件被删）就直接走网络，不影响播放。
      */
-    fun factory(headers: Map<String, String>, cache: SimpleCache, meter: TransferListener? = null, background: Boolean = false): CacheDataSource.Factory =
-        CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(upstream(headers, meter))
+    fun factory(
+        headers: Map<String, String>,
+        cache: SimpleCache,
+        meter: TransferListener? = null,
+        background: Boolean = false,
+        adRules: (() -> List<dev.personal.tv.source.AdRule>)? = null,
+    ): CacheDataSource.Factory {
+        val baseUp: androidx.media3.datasource.DataSource.Factory = upstream(headers, meter)
+        val up = if (adRules != null) AdFilterDataSourceFactory(baseUp, rulesProvider = adRules) else baseUp
+        return CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(up)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             .apply { if (background) setUpstreamPriorityTaskManager(priority).setUpstreamPriority(C.PRIORITY_DOWNLOAD) }
+    }
 }

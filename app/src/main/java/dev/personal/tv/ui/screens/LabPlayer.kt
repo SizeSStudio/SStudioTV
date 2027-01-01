@@ -68,9 +68,10 @@ fun LabPlayer(r: Route.LabPlay) {
 
     val player = remember {
         val ua = r.headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
-        val ds = OkHttpDataSource.Factory(Net.client)
+        val baseDs = OkHttpDataSource.Factory(Net.client)
             .setUserAgent(ua ?: "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120 Safari/537.36")
             .setDefaultRequestProperties(r.headers.filterKeys { !it.equals("User-Agent", true) })
+        val ds = dev.personal.tv.media.AdFilterDataSourceFactory(baseDs, rulesProvider = { emptyList() })
         val item = MediaItem.Builder().setUri(r.url).apply {
             when {
                 r.format == "dash" -> setMimeType(MimeTypes.APPLICATION_MPD)
