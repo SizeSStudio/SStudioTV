@@ -84,6 +84,7 @@ object JarLoader {
      * 本地代理请求：调用 jar 里的 com.github.catvod.spider.Proxy.proxy(Map)。
      * 先给最近用过的 jar；它不认（返回 null）再挨个问别的已加载 jar——一个片源常常有好几个 jar，
      * 配置中心（do=pan）在主 jar 里，而最近用的可能是某个站点自带的 jar。
+     * 同时兼容返回 1 元 NanoHTTPD.Response（夸克/UC/115 多线程代理常用）与 Spider.proxyLocal 回退。
      */
     fun proxy(params: Map<String, String>): Array<Any?>? {
         val first = recent
@@ -94,10 +95,23 @@ object JarLoader {
                 @Suppress("UNCHECKED_CAST")
                 m.invoke(null, params) as Array<Any?>?
             }.onFailure { Log.d(TAG, "proxy ${params["do"]}: ${it.javaClass.simpleName}") }.getOrNull()
-            if (r != null && r.size >= 3) return r
+            if (isValidProxyResult(r)) return r
+        }
+        val siteKey = params["siteKey"]?.takeIf { it.isNotBlank() }
+        if (siteKey != null) {
+            for (loaded in jars.values) {
+                val sp = loaded.spiders[siteKey] ?: continue
+                val r = runCatching { sp.proxyLocal(params) }
+                    .onFailure { Log.d(TAG, "proxyLocal $siteKey: ${it.javaClass.simpleName}") }
+                    .getOrNull()
+                if (isValidProxyResult(r)) return r
+            }
         }
         return null
     }
+
+    internal fun isValidProxyResult(r: Array<Any?>?): Boolean =
+        r != null && (r.size >= 3 || (r.isNotEmpty() && r[0] is fi.iki.elonen.NanoHTTPD.Response))
 
     private fun md5Hex(b: ByteArray) = MessageDigest.getInstance("MD5").digest(b).joinToString("") { "%02x".format(it) }
 }

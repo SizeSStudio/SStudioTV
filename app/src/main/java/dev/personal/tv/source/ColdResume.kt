@@ -101,7 +101,9 @@ object ColdResume {
         if (eps.getOrNull(ep - 1)?.name == n) return ep
         val i = Eps.indexOf(eps, n, t.name)
         if (i >= 0) return i + 1
-        val num = Eps.number(n, t.name) ?: return null
+        val num = Eps.number(n, t.name)
+            ?: Eps.parse(n, t.name).takeIf { it.date == null && it.part == 0 && it.tag.isEmpty() }?.num?.toIntOrNull()
+            ?: return null
         if (Eps.dated(eps, t.name)) return null
         return Eps.indexOfNumber(eps, num, t.name).takeIf { it >= 0 }?.plus(1)
     }

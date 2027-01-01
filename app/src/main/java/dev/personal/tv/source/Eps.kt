@@ -35,8 +35,8 @@ data class EpId(
 object Eps {
     private val QUALITY = Regex(
         // 音轨「AAC.2.0」「DDP5.1」「Atmos」：声道数不去掉会被当成集号后面的字（S01E01 认成「120」）
-        "(?<![a-z0-9])(?:aac[\\s._-]*[1257]\\.[01](?!\\d)|(?:ddp|dd\\+|e?ac-?3|dts(?:-?(?:hd|x|ma))?|truehd|atmos|flac|opus|lpcm)(?:[\\s._-]*[1257]\\.[01](?!\\d))?|\\d{3,4}[pi]|(?:2160|1080|720)(?=[\\s._-]+\\d{1,3}(?!\\d))|1?[02468]bit|[248]k(?:hdr)?(?:\\d{2,3}(?:fps|帧)?)?|\\d{2,3}(?:fps|帧)|hdr10\\+?|hdr|dolby|uhd|fhd|hd|bd|tc|ts|web-?dl|hevc|[hx]\\.?26[45]|aac)(?![a-z])" +
-            "|杜比视界|杜比|高清|超清|标清|蓝光|原画|高码率?|低码率?|(?:国语|粤语|英语|普通话|原声|双语)(?:版|中字)?|中英字幕|中文字幕|中字|英字|无删减|未删减|删减版|已完结|完结|大结局|最终[集回话章]?|全集" +
+        "(?<![a-z0-9])(?:aac[\\s._-]*[1257]\\.[01](?!\\d)|(?:ddp|dd\\+|e?ac-?3|dts(?:-?(?:hd|x|ma))?|truehd|atmos|flac|opus|lpcm)(?:[\\s._-]*[1257]\\.[01](?!\\d))?|\\d{3,4}[pi]|(?:2160|1080|720)(?=[\\s._-]+\\d{1,3}(?!\\d))|1?[02468]-?bit|[248]k(?:\\s*hq)?(?:hdr)?(?:\\d{2,3}(?:fps|帧|hz)?)?|\\d{2,3}(?:fps|帧|hz)|hdr10\\+?|hdr|dolby|uhd|fhd|hd|hq|bd|tc|ts|web-?dl|hevc|[hx]\\.?26[45]|aac)(?![a-z])" +
+            "|杜比视界|杜比|高清|超清|标清|蓝光|原画|臻彩|高码率?|低码率?|最新修复版?|修复版|中文硬字幕|硬字幕|内封字幕|内嵌字幕|(?:国语|粤语|英语|普通话|原声|双语)(?:版|中字)?|中英字幕|中文字幕|中字|英字|无删减|未删减|删减版|已完结|完结|大结局|最终[集回话章]?|全集" +
             "|(?<![a-z])(?:end|final)(?![a-z])",
     )
     /**
@@ -44,12 +44,15 @@ object Eps {
      * 文件大小、扩展名、「24集全 / 全24集 / 39全集」这种整季的信息、括号里单独的年份，都不是这一集的名字；不去掉的话「24集 / 39全集」会被当成集号。
      */
     private val FILE_NOISE = Regex(
-        "\\d+(?:\\.\\d+)?\\s*[kmgt]i?b(?![a-z])" +
+        "(?:单集\\s*)?\\d+(?:\\.\\d+)?\\s*(?:[kmgt]i?b|[gt])(?![a-z])" +
             "|\\.(?:mp4|mkv|ts|m3u8|flv|avi|rmvb|rm|mov|wmv|webm|m4v|mpe?g|iso)(?![a-z0-9])" +
             "|(?:全|共)\\s*\\d+\\s*[集话話期]|\\d+\\s*[集话話期]\\s*全|\\d+\\s*全\\s*[集话話期]|更新至\\s*\\d+\\s*[集话話期]?" +
             "|[（(\\[【]\\s*(?:19|20)\\d{2}\\s*[)）\\]】]" +
             // 「S01E01.2011.1080p」点号隔开的年份（后面跟着月.日的是日期，不动）
             "|(?<=[a-z0-9]\\.)(?<!(?<![a-z])(?:ep?|episode|vol|no)\\.)(?:19|20)\\d{2}(?=\\.)(?!\\.\\d{1,2}\\.\\d{1,2}(?!\\d))" +
+            // 网盘打包前缀连写年份「2007全国语中字4KHQ高码单集6.7G250G」
+            "|(?<!\\d)(?:19|20)\\d{2}\\s*全(?=(?:国语|粤语|中字|中英|双语|4k|hq|高码))" +
+            "|(?<=\\s|^)全(?=(?:国语|粤语|中字|中英|双语|4k|hq|高码))" +
             // 网盘重复上传加的时间戳「_1029195914」：9 位以上的数字不会是集号、日期
             "|(?<!\\d)\\d{9,}(?!\\d)",
         RegexOption.IGNORE_CASE,
@@ -60,20 +63,20 @@ object Eps {
      */
     private val RELEASE_GROUP = Regex(
         "(?<=(?i:aac|ac3|eac3|dts|flac|atmos|ddp?\\d\\.\\d|[1257]\\.[01]|26[45]|hevc|avc|\\dp|-dl|rip|ray|bit))" +
-            "-(?!(?:EP?\\d|PART|PT\\d|PLUS|LIVE|SP|END|CUT)(?![A-Z]))(?=[A-Z0-9]{2,12}\\.)[A-Z0-9]*[A-Z][A-Z0-9]*" +
+            "-(?!(?i:EP?\\d|PART|PT\\d|PLUS|LIVE|SP|END|CUT)(?![A-Za-z]))(?=[A-Za-z0-9]{2,14}\\.)[A-Za-z0-9]*[A-Z][A-Za-z0-9]*" +
             "(?=\\.(?:mp4|mkv|ts|flv|avi|mov|webm|m4v)(?![A-Za-z0-9]))",
     )
     /** 选集按钮上不用显示的清晰度、编码（「国语版」「普通话版」留着，同一集分版本时要靠它区分） */
     private val LABEL_NOISE = Regex(
-        "(?<![a-z0-9])(?:\\d{3,4}[pi]|[248]k(?:hdr)?|1?[02468]bit|uhd|fhd|hd|bd|web-?dl|hevc|[hx]\\.?26[45]|aac|hdr10\\+?|hdr)(?![a-z])|杜比视界|杜比|高码率?|低码率?",
+        "(?<![a-z0-9])(?:\\d{3,4}[pi]|[248]k(?:\\s*hq)?(?:hdr)?|1?[02468]-?bit|uhd|fhd|hd|hq|bd|web-?dl|hevc|[hx]\\.?26[45]|aac|hdr10\\+?|hdr)(?![a-z])|杜比视界|杜比|高码率?|低码率?|最新修复版?|修复版|中文硬字幕|硬字幕|单集",
         RegexOption.IGNORE_CASE,
     )
-    /** 网盘文件名开头的英文片名：「Empresses.in.the.Palace.E01」「Running.Man.S01E01」→ 只留集号 */
-    private val EN_TITLE = Regex("^[\\s._\\[\\]-]*(?:[a-z]+[\\s._-]+){1,8}(?=(?:s\\d{1,2}[\\s._-]*)?e(?:p)?[\\s._-]*\\d{1,4}(?!\\d))", RegexOption.IGNORE_CASE)
-    /** 英文片名里带着类型词（「Live EP3」「Plus E02」「Reaction EP1」）的不是片名，留着 */
+    /** 网盘文件名开头的英文片名：「Empresses.in.the.Palace.E01」「Ming.Dynasty.in.1566.S01E01」「Ming Dynasty in 1566.2007.S01E01」→ 只留集号 */
+    private val EN_TITLE = Regex("^[\\s._\\[\\]-]*(?:[a-z0-9]+[\\s._-]+){1,8}(?=(?:s\\d{1,2}[\\s._-]*)?e(?:p)?[\\s._-]*\\d{1,4}(?!\\d))", RegexOption.IGNORE_CASE)
+    /** 英文片名里带着类型词（「Live EP3」「Plus E02」「Reaction EP1」）或不含字母的纯数字不是片名，留着 */
     private fun stripEnTitle(s: String): String = EN_TITLE.replace(s) { m ->
         val low = m.value.lowercase()
-        if (TAGS.any { it.second.containsMatchIn(low) } || WEAK_TAGS.any { it.second.containsMatchIn(low) }) m.value else ""
+        if (low.none { it in 'a'..'z' } || TAGS.any { it.second.containsMatchIn(low) } || WEAK_TAGS.any { it.second.containsMatchIn(low) }) m.value else ""
     }
     /** 「EP.01」「E_01」：集号前面的分隔符去掉，好认 */
     private val EP_SEP = Regex("(?<![a-z])(ep?|episode)[\\s._-]+(?=\\d)", RegexOption.IGNORE_CASE)
@@ -97,8 +100,8 @@ object Eps {
             }
         } else null
         var removed = false
-        // 先整块剥离包含片名的网盘打包括号（如「【庆余年I 2019 4K HDR 46集全】」），保留含类型词/上下/明确集号的括号
-        var s = BRACKET.replace(name) { m ->
+        // 先整块剥离带嵌套方括号的外层【...】网盘打包括号（如「【[大明王朝1566][2007][全46集][单集6.7G]】」），保留含类型词/上下/明确集号的括号
+        fun stripPackBracket(input: String, regex: Regex): String = regex.replace(input) { m ->
             val c = m.groupValues[1]
             val low = c.lowercase()
             if (TAGS.any { it.second.containsMatchIn(low) } || PART.containsMatchIn(m.value) || EP_MARK.containsMatchIn(low)) {
@@ -109,6 +112,8 @@ object Eps {
                 (loose != null && loose.containsMatchIn(c))
             if (hitTitle) { removed = true; " " } else m.value
         }
+        var s = stripPackBracket(name, LENTICULAR_BRACKET)
+        s = stripPackBracket(s, BRACKET)
         s = s.replace(title, " ", ignoreCase = true).replace(title.filterNot { it.isWhitespace() }, " ", ignoreCase = true)
         if (baseTitle != title) {
             s = s.replace(baseTitle, " ", ignoreCase = true).replace(baseTitle.filterNot { it.isWhitespace() }, " ", ignoreCase = true)
@@ -130,6 +135,7 @@ object Eps {
         return loose.replace(s, " ")
     }
     private val titleRes = HashMap<String, Regex>()
+    private val LENTICULAR_BRACKET = Regex("【((?:[^【】]|【[^【】]*】)*)】")
     private val BRACKET = Regex("[【\\[]([^【】\\[\\]]*)[】\\]]")
 
     private val SEASON = Regex("第[零一二两三四五六七八九十\\d]+季|(?<![a-z])s(?:eason)?\\s*\\d{1,2}(?![\\d])")
@@ -203,9 +209,9 @@ object Eps {
         if (title.any { it in '\u4e00'..'\u9fff' }) {
             s = s.replace(Regex("^\\s*[a-z]\\s*-\\s*(?=\\d)"), " ")
         }
+        s = QUALITY.replace(s, " ")
         s = stripEnTitle(s)
         s = EP_SEP.replace(s, "$1")
-        s = QUALITY.replace(s, " ")
         s = SEASON.replace(s, " ")
 
         var date: String? = null

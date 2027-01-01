@@ -158,4 +158,63 @@ class PlaybackStabilityTest {
         SpiderClient.reset()
         PanLogin.resetForTest()
     }
+
+    @Test fun localServerSupportsNanoResponseContentRangeAndDirectPanCacheBypass() {
+        // 1. 兼容 FongMi/TVBox 夸克多线程代理返回 1 元 NanoHTTPD.Response
+        val directResp = fi.iki.elonen.NanoHTTPD.newFixedLengthResponse(
+            fi.iki.elonen.NanoHTTPD.Response.Status.PARTIAL_CONTENT,
+            "video/mp4",
+            "",
+        )
+        assertTrue(JarLoader.isValidProxyResult(arrayOf<Any?>(directResp)))
+        assertTrue(JarLoader.isValidProxyResult(arrayOf<Any?>(200, "video/mp4", ByteArray(0))))
+        assertFalse(JarLoader.isValidProxyResult(arrayOf<Any?>(200, "video/mp4")))
+        assertFalse(JarLoader.isValidProxyResult(null))
+
+        // 2. 6.7GB 206 Partial Content 仅有 Content-Range 无 Content-Length 时推导定长 + 308 状态码支持
+        assertEquals(
+            6_700_000_001L,
+            LocalServer.parseContentRangeLength(mapOf("Content-Range" to "bytes 0-6700000000/6700000001")),
+        )
+        assertEquals(1024L, LocalServer.parseContentRangeLength(mapOf("content-range" to "bytes 1000-2023/*")))
+        assertNull(LocalServer.parseContentRangeLength(mapOf("Content-Range" to "bytes */6700000001")))
+        assertEquals(fi.iki.elonen.NanoHTTPD.Response.Status.TEMPORARY_REDIRECT, LocalServer.statusFor(308))
+        assertEquals(fi.iki.elonen.NanoHTTPD.Response.Status.FOUND, LocalServer.statusFor(302))
+
+        // 3. 本地代理与各家网盘直链均绕过 SimpleCache 磁盘缓存
+        assertTrue(PlaySession.shouldBypassDiskCache("http://127.0.0.1:9978/proxy?do=quark&id=1"))
+        assertTrue(PlaySession.shouldBypassDiskCache("https://dl-pc-zb-cf.pds.quark.cn/download?fid=abc"))
+        assertTrue(PlaySession.shouldBypassDiskCache("https://cdn.123pan.cn/v/ep1.mp4"))
+        assertFalse(PlaySession.shouldBypassDiskCache("https://vip.ffzy-play.com/2026/index.m3u8"))
+    }
+
+    @Test fun mingDynasty1566RealQuarkFilenamesParseCleanlyAndMatchAcrossLines() {
+        val title = "大明王朝1566"
+        val realSamples = listOf(
+            "[6.67GB] 2007全国语中字4KHQ高码单集6.7G250G Da.Ming.Wang.Chao.S01E01.2007.2160p.HQ.WEB-DL.H265.AAC.mp4",
+            "[6.67GB] 大明王朝15662007全国语中字4KHQ高码单集6.7G250G Da.Ming.Wang.Chao.S01E01.2007.2160p.HQ.WEB-DL.H265.AAC.mp4",
+            "[6.66GB]  Ming.Dynasty.in.1566.S01E01.2007.2160p.HQ.WEB-DL.H265.AAC.mkv",
+            "[6.7GB]Da.Ming.Wang.Chao.S01E01.2007.2160p.HQ.WEB-DL.H265.AAC.mp4【[大明王朝1566][2007][全46集][国语中字][4K HQ高码][单集6.7G][250G]】",
+            "[6.7GB]Ming Dynasty in 1566.2007.S01E01.2160p.WEB-DL.10-bit.HEVC.AAC-OurTV.mkv【大明王朝1566 全46集 4K最新修复版 中文硬字幕【294.4G】】",
+            "[6.7GB]大明王朝1566.Ming.Dynasty.in.1566.2007.S01E01.2160p.HQ.WEB-DL.H.265.AAC.mkv【大明王朝1566[全46集][HQ]】",
+        )
+        for (raw in realSamples) {
+            assertEquals("failed number for: $raw", 1, Eps.number(raw, title))
+            assertTrue("failed isNumber for: $raw", Eps.isNumber(raw, title))
+            assertEquals("failed text for: $raw", "第 1 集", Eps.text(raw, 1, title))
+        }
+        // 跨线匹配：从夸克原画切到含双版本（2160P + 1080P 共 92 条）的网盘线路不能报「没有这一集」
+        val multiVersionEps = listOf(
+            Episode("[6.7GB]Da.Ming.Wang.Chao.S01E01.2007.2160p.HQ.WEB-DL.H265.AAC-ZerTV.mp4【D 大明王朝1566/2160P.高码版】", "u1"),
+            Episode("[643.9MB]大明王朝1566.Da.Ming.Wang.Chao.S01E01.2007.1080p.WEB-DL.AAC.H264-ParkTV.mkv【D 大明王朝1566/1080P】", "u2"),
+            Episode("[6.7GB]Da.Ming.Wang.Chao.S01E02.2007.2160p.HQ.WEB-DL.H265.AAC-ZerTV.mp4【D 大明王朝1566/2160P.高码版】", "u3"),
+        )
+        val t = dev.personal.tv.data.Title(
+            id = "2210001", name = title, year = 2007, region = "中国大陆",
+            kind = dev.personal.tv.data.Kind.SERIES, genres = listOf("剧情", "历史"), score = 9.8f,
+            totalEps = 46, airedEps = 46,
+        )
+        assertEquals(1, ColdResume.indexIn(multiVersionEps, 1, realSamples.first(), 46, t))
+        assertEquals(3, ColdResume.indexIn(multiVersionEps, 2, "第02集", 46, t))
+    }
 }

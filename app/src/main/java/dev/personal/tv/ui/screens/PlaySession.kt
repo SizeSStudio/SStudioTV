@@ -1343,20 +1343,27 @@ class PlaySession(
         }
 
     private fun buildRemoteMediaItem(info: PlayInfo): Pair<DataSource.Factory, MediaItem> {
-        val baseDs = if (isLocalProxy(info.url)) {
+        val bypassCache = shouldBypassDiskCache(info.url)
+        val baseDs = if (bypassCache) {
             MediaCache.upstream(info.headers, meter)
         } else {
             MediaCache.factory(info.headers, MediaCache.play, meter)
         }
         val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-        val ds = dev.personal.tv.media.AdFilterDataSourceFactory(
-            upstream = baseDs,
-            rulesProvider = { cfg?.rules.orEmpty() },
-            onFiltered = { res ->
-                val badge = res.badge()
-                if (badge != null) mainHandler.post { if (!released) adFilterBadge = badge }
-            },
-        )
+        // 网盘大文件直链（非 HLS）直接透传，避免 6.7GB 4K MP4/MKV 拖动与起播走额外窥探层
+        val skipAdFilter = isPanDirectUrl(info.url) && info.format != "hls" && "m3u8" !in info.url.lowercase()
+        val ds = if (skipAdFilter) {
+            baseDs
+        } else {
+            dev.personal.tv.media.AdFilterDataSourceFactory(
+                upstream = baseDs,
+                rulesProvider = { cfg?.rules.orEmpty() },
+                onFiltered = { res ->
+                    val badge = res.badge()
+                    if (badge != null) mainHandler.post { if (!released) adFilterBadge = badge }
+                },
+            )
+        }
         val allSubs = info.subs + userAddedSubs
         val subConfigs = buildSubtitleConfigurations(allSubs)
         currentExternalSubLabels = allSubs.map { it.name }.toSet()
@@ -1378,7 +1385,7 @@ class PlaySession(
         currentPlayHeaders = info.headers
         lastPlayInfo = info
         lastLocalPair = null
-        // 127.0.0.1 本地代理流（玩偶夸克原画 4K 多线程代理等）直接走内存缓冲直连，不落 SimpleCache 避免闪存写满/拖动异常
+        // 127.0.0.1 本地代理流与网盘大文件直链（如夸克 6.7GB 4K 原画）直接走内存缓冲直连，不落 SimpleCache 避免闪存写满/moov 拖动异常
         val (ds, item) = buildRemoteMediaItem(info)
         val r = CompletableDeferred<Boolean>()
         startupVideoError = false
@@ -1391,7 +1398,9 @@ class PlaySession(
         player.setPlaybackSpeed(speed)
         player.prepare()
         player.playWhenReady = !hidden
-        return try { withTimeoutOrNull(READY_S * 1000L) { r.await() } ?: false }
+        val isPanStream = shouldBypassDiskCache(info.url) || line?.let { Lines.panOf(it.flag) } != null
+        val readyTimeoutMs = (if (isPanStream) READY_PAN_S else READY_S) * 1000L
+        return try { withTimeoutOrNull(readyTimeoutMs) { r.await() } ?: false }
         finally { if (ready === r) ready = null }
     }
 
@@ -1649,9 +1658,10 @@ class PlaySession(
     }
 
     companion object {
-        /** 解析最多等几秒、换好地址后等出画面几秒、播放中卡住几秒算这条线路不行 */
+        /** 解析最多等几秒、换好地址后等出画面几秒、网盘 4K 大文件起播宽限秒数、播放中卡住几秒算这条线路不行 */
         const val RESOLVE_S = 30
         const val READY_S = 18
+        const val READY_PAN_S = 28
         const val STALL_S = 20
         /** 冷启动取上次那个站点的详情最多等几秒 */
         const val COLD_S = 8
@@ -1733,12 +1743,16 @@ class PlaySession(
         private val PAN_DIRECT_HOSTS = listOf(
             "pds.quark.cn", ".quark.cn", "drive.uc.cn", ".uc.cn",
             "aliyundrive.net", "alipan.com", "baidupcs.com", "115.com", "115cdn.net",
+            ".ctyunxs.cn", ".189.cn", ".xunlei.com", ".123pan.com", ".123pan.cn", ".139.com",
         )
 
         internal fun isPanDirectUrl(url: String): Boolean {
             val host = runCatching { java.net.URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
             return host.isNotEmpty() && PAN_DIRECT_HOSTS.any { host == it.removePrefix(".") || host.endsWith(it) }
         }
+
+        /** 本地代理或网盘直链大文件均绕过 SimpleCache 磁盘缓存，直连内存回看缓冲 */
+        internal fun shouldBypassDiskCache(url: String): Boolean = isLocalProxy(url) || isPanDirectUrl(url)
 
         /** 地址没扩展名时探一下响应头和开头几个字节，识别 HLS/DASH 及误返回的 HTML/错误页 */
         fun formatOf(p: PlayInfo): String? {

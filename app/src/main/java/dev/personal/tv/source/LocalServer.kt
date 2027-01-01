@@ -16,6 +16,9 @@ import java.io.InputStream
 class LocalServer private constructor(port: Int) : NanoHTTPD(null, port) {
 
     override fun serve(session: IHTTPSession): Response {
+        if (session.method == Method.POST) {
+            runCatching { session.parseBody(HashMap()) }
+        }
         val params = session.parameters.mapValues { it.value.firstOrNull().orEmpty() }
         val t = token
         var uri = session.uri
@@ -38,29 +41,37 @@ class LocalServer private constructor(port: Int) : NanoHTTPD(null, port) {
         val r = runCatching { JarLoader.proxy(params) }
             .onFailure { Log.w(TAG, "proxy ${params["do"]}", it) }
             .getOrNull()
-        if (r == null || r.size < 3) {
+        if (r == null || r.isEmpty()) {
             // 插件探测端口用的是 do=ck，没加载 jar 时也要答应
+            return if (params["do"] == "ck") text("ok") else newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "")
+        }
+        // FongMi / TVBox 夸克、UC、115 多线程代理常直接返回 1 元 Object[]{ NanoHTTPD.Response }
+        (r[0] as? Response)?.let { return it }
+        if (r.size < 3) {
             return if (params["do"] == "ck") text("ok") else newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "")
         }
         val code = (r[0] as? Int) ?: 200
         val mime = (r[1] as? String) ?: "application/octet-stream"
         @Suppress("UNCHECKED_CAST")
         val headers = (r.getOrNull(3) as? Map<String, String>).orEmpty()
-        val status = Response.Status.lookup(code) ?: Response.Status.OK
+        val status = statusFor(code)
         val resp = if (code in setOf(301, 302, 303, 307, 308)) {
             (r[2] as? InputStream)?.let { runCatching { it.close() } }
             newFixedLengthResponse(status, mime, "")
         } else {
-            val contentLength = parseContentLength(headers)
+            val contentLength = parseContentLength(headers) ?: parseContentRangeLength(headers)
             val body: InputStream = when (val b = r[2]) {
                 is InputStream -> b
                 is ByteArray -> ByteArrayInputStream(b)
                 null -> ByteArrayInputStream(ByteArray(0))
                 else -> ByteArrayInputStream(b.toString().toByteArray())
             }
-            // 插件显式给了 Content-Length（特别是 206 Range 分段拖动）时走定长响应，避免同时发 Content-Length + Transfer-Encoding: chunked 引发播放器协议错误
+            // 插件显式给了 Content-Length 或 Content-Range（特别是 206 Range 分段拖动）时走定长响应，避免同时发 Content-Length + Transfer-Encoding: chunked 引发播放器协议错误
             if (contentLength != null) newFixedLengthResponse(status, mime, body, contentLength)
             else newChunkedResponse(status, mime, body)
+        }
+        if (code == 206 || mime.startsWith("video/", true) || mime.startsWith("audio/", true) || mime.equals("application/octet-stream", true)) {
+            resp.setGzipEncoding(false)
         }
         headers.forEach { (k, v) ->
             if (!k.equals("Content-Length", true) && !k.equals("Transfer-Encoding", true)) {
@@ -76,6 +87,7 @@ class LocalServer private constructor(port: Int) : NanoHTTPD(null, port) {
         private const val TAG = "LocalServer"
         private const val PRIMARY = 9978
         private const val PROXY_SOCKET_TIMEOUT_MS = 30_000
+        private val CONTENT_RANGE_RX = Regex("^bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)$", RegexOption.IGNORE_CASE)
         /** 局域网访问口令，插件进程启动时由 SpiderService 设置（[LanToken]）；没设置时局域网一律拒绝 */
         @Volatile var token: String? = null
         /** 已经发出去的地址可能带着旧端口，所以开过的端口都留着继续服务 */
@@ -89,9 +101,21 @@ class LocalServer private constructor(port: Int) : NanoHTTPD(null, port) {
             return out
         }
 
+        internal fun statusFor(code: Int): Response.IStatus =
+            Response.Status.lookup(code) ?: if (code == 308) Response.Status.TEMPORARY_REDIRECT else Response.Status.OK
+
         internal fun parseContentLength(headers: Map<String, String>): Long? =
             headers.entries.firstOrNull { it.key.equals("Content-Length", true) }
                 ?.value?.trim()?.toLongOrNull()?.takeIf { it >= 0L }
+
+        /** 从 `Content-Range: bytes start-end/total` 推导定长字节数（兼容仅给 Content-Range 不给 Content-Length 的 206 代理） */
+        internal fun parseContentRangeLength(headers: Map<String, String>): Long? {
+            val raw = headers.entries.firstOrNull { it.key.equals("Content-Range", true) }?.value?.trim() ?: return null
+            val m = CONTENT_RANGE_RX.matchEntire(raw) ?: return null
+            val start = m.groupValues[1].toLongOrNull() ?: return null
+            val end = m.groupValues[2].toLongOrNull() ?: return null
+            return if (end >= start) end - start + 1L else null
+        }
 
         private fun tryStart(port: Int): Boolean {
             val s = LocalServer(port)
